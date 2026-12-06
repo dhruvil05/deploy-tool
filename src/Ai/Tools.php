@@ -400,6 +400,17 @@ final class Tools
         }
         // No paths given: the ticks saved on the compare, else every different and missing file.
         $paths = isset($arguments['paths']) ? array_values(array_filter((array) $arguments['paths'], 'is_string')) : ($compare['ticks'] ?? null);
+        $older = CompareRun::olderIn($compare);
+        $eolNew = CompareRun::eolFromCommits($compare);
+        if ($paths === null && ($older !== [] || $eolNew !== [])) { // like the page: older differences start unticked, the commits' line-ending files ticked
+            $paths = array_values(array_unique(array_filter(
+                array_merge($compare['result']['differs'], $compare['result']['missing'], array_keys($eolNew), !empty($arguments['include_line_endings']) ? $compare['result']['eol'] : []),
+                static fn (string $path): bool => !isset($older[$path])
+            )));
+            if ($paths === []) {
+                throw new \RuntimeException('Every different or missing file is an older difference (see get_run older_differences); list the ones the user wants in paths.');
+            }
+        }
         $listed = array_merge($compare['result']['differs'], $compare['result']['missing'], $compare['result']['eol']);
         if ($paths !== null && ($unknown = array_diff($paths, $listed)) !== []) {
             throw new \RuntimeException('Not in this compare\'s different, missing or line-ending lists: ' . implode(', ', array_slice($unknown, 0, 10)) . '. Use get_run for the exact paths.');
@@ -1103,6 +1114,19 @@ final class Tools
             foreach (['differs' => 'different', 'missing' => 'missing_on_server', 'extra' => 'extra_on_server', 'eol' => 'line_endings_only'] as $key => $label) {
                 $list = $run['result'][$key] ?? [];
                 $data[$label] = ['count' => count($list), 'paths' => array_slice($list, 0, $key === 'eol' ? 20 : 60)];
+            }
+            if (isset($run['result']['older'])) { // "Tell new changes from older differences"
+                $data['older_differences'] = [
+                    'paths' => array_slice($run['result']['older']['paths'], 0, 60),
+                    'note' => 'Different or missing files that no commit between the server\'s version (' . short_sha($run['result']['older']['base'])
+                        . ') and the compared one changed: already different before, not from the new commits. prepare_match leaves them out unless you list them in paths; ask the user before sending them.',
+                ];
+                if (!empty($run['result']['older']['eol_new'])) {
+                    $data['line_endings_from_commits'] = [
+                        'paths' => array_slice($run['result']['older']['eol_new'], 0, 60),
+                        'note' => 'Also in line_endings_only: files the new commits changed only in their line endings (the code is the same). prepare_match sends them by default, like the commits\' other files.',
+                    ];
+                }
             }
             if (isset($run['scope'])) { // "Compare only some commits"
                 $shared = $run['result']['shared'] ?? ['known' => false];

@@ -164,6 +164,20 @@ monitor, which need setting up or run on a timer. Off, the tool works exactly as
       </td>
     </tr>
   </table>
+- **Tell new changes from older differences:** a whole-site compare splits the files that don't
+  match. Some come from the commits the server doesn't have yet. Others are **older**: no commit
+  since the server's recorded version changed them, so they were already different (a file
+  edited on the server, a license file never uploaded, a server-only `.htaccess`). The headline
+  counts both ("10 files … 7 from the commit the server doesn't have yet, 3 older differences"),
+  a note lists the older ones, and they are marked **older** and start unticked, so "Make it
+  match" sends only what the new commits bring unless you tick them.
+  - A commit that only changed a file's line endings (the diff shows every line removed and
+    added) leaves that file under "Line endings only", among the many harmless ones. Those files
+    get their own list, **Line endings from the commit**, ticked like the commit's other files,
+    and the headline counts them ("13 from the commit … (6 of them only line endings)").
+  - The assistant's `get_run` lists both, and its "Make it match" sends the commit's files (line-
+    ending ones included) and leaves the older ones out unless you name them. Needs the server's
+    recorded version; when the compared commit is the one the server is on, nothing is split.
 - **Smarter checks after a deploy:** a site's check page can list several pages separated by
   commas (`/, /login, /api/health`). Each is measured before anything changes and again after;
   a page that breaks, changes its status or gets much slower is named, with **Roll back** right

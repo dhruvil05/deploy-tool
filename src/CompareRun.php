@@ -176,6 +176,52 @@ final class CompareRun
         return ['known' => true, 'paths' => $paths, 'commits' => $commits];
     }
 
+    /**
+     * Speed-up "Tell new changes from older differences": of the different and missing files,
+     * the ones no commit between the server's recorded version and the compared one changed.
+     * They were already different before (a file edited on the server, one never uploaded), so
+     * they have nothing to do with the commits the server lacks. Null when there is nothing to
+     * go by: no recorded version, one not in this history, or the compared commit itself.
+     * Also, of the files that differ only in line endings ($eol), the ones those commits did
+     * change (eol_new): a commit that only converted line endings; the commit's copy is new.
+     *
+     * @param list<string> $paths different and missing files
+     * @param list<string> $eol files that differ only in line endings
+     * @return array{base: string, commits: int, paths: list<string>, eol_new: list<string>}|null
+     */
+    private static function olderDifferences(Git $git, array $run, array $paths, array $eol = []): ?array
+    {
+        $base = $run['server_commit'] ?? null;
+        if ($base === null || $base === $run['to'] || $git->resolve($base) === null || !$git->isAncestor($base, $run['to'])) {
+            return null;
+        }
+        $changed = [];
+        foreach ($git->changedFiles($base, $run['to']) as [, $path]) {
+            $changed[$path] = true;
+        }
+        $older = array_values(array_filter($paths, static fn (string $path): bool => !isset($changed[$path])));
+        sort($older);
+        $eolNew = array_values(array_filter($eol, static fn (string $path): bool => isset($changed[$path])));
+        sort($eolNew);
+        return ['base' => $base, 'commits' => $git->countBetween($base, $run['to']), 'paths' => $older, 'eol_new' => $eolNew];
+    }
+
+    /** The compare's older differences (see olderDifferences) as path => true; empty when not worked out. */
+    public static function olderIn(array $compare): array
+    {
+        return array_fill_keys($compare['result']['older']['paths'] ?? [], true);
+    }
+
+    /**
+     * The files that differ only in line endings because the commits the server lacks changed
+     * them (see olderDifferences), as path => true. They are listed and sent like the commits'
+     * other files; empty when not worked out.
+     */
+    public static function eolFromCommits(array $compare): array
+    {
+        return array_fill_keys($compare['result']['older']['eol_new'] ?? [], true);
+    }
+
     /** The most commits kept in the "Not in your selection" list (the files are still counted). */
     public const OUTSIDE_COMMITS = 100;
 
@@ -425,7 +471,7 @@ final class CompareRun
     {
         // Speed-up "Files of each commit": the version the server says it runs, so the compare
         // page can list the commits between it and the compared one. Only a note: never fails.
-        if ((Settings::on('feature_commit_files') || isset($run['scope'])) && !array_key_exists('server_commit', $run)) {
+        if ((Settings::on('feature_commit_files') || isset($run['scope']) || Settings::on('feature_older_differences')) && !array_key_exists('server_commit', $run)) {
             try {
                 $run['server_commit'] = ServerState::parse(ServerState::readRaw($context->transport()))['commit'] ?? null;
             } catch (\Throwable) {
@@ -471,6 +517,11 @@ final class CompareRun
             $result['shared'] = self::sharedChanges($context->git(), $run, array_merge($result['differs'], $result['missing'], $result['eol']));
             if (Settings::on('feature_outside_selection')) {
                 $result['outside'] = self::outsideSelection($context->git(), $run, $context->site, $regexes);
+            }
+        } elseif (Settings::on('feature_older_differences')) {
+            $older = self::olderDifferences($context->git(), $run, array_merge($result['differs'], $result['missing']), $result['eol']);
+            if ($older !== null) {
+                $result['older'] = $older;
             }
         }
 

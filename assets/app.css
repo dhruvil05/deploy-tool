@@ -1345,3 +1345,7 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 .outside-selection form { margin: 10px 0 0; }
 .outside-selection .pick-commits { margin-bottom: 10px; }
 .outside-none { margin: 8px 0 0; }
+.older-files p { margin: 0 0 6px; }
+.older-files ul { margin: 0; padding-left: 18px; }
+.older-files li { overflow-wrap: anywhere; }
+.older-badge { margin-left: 6px; font-size: 11px; }

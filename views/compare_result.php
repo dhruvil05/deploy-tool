@@ -5,6 +5,7 @@
  * @var array $run
  */
 
+use DeployTool\CompareRun;
 use DeployTool\Http;
 use DeployTool\ProtectedPaths;
 use DeployTool\ProtectPicker;
@@ -26,10 +27,20 @@ if ($result['extra']) {
         $extraGroups = null; // plain list below
     }
 }
-$issues = count($result['differs']) + count($result['missing']);
+// Speed-up "Tell new changes from older differences": files that differ only in line endings
+// because the commits the server lacks changed them get their own list, ticked like the
+// commits' other files; the rest stay under "Line endings only".
+$eolNew = CompareRun::eolFromCommits($run);
+$result['eol_new'] = array_values(array_filter($result['eol'], static fn (string $path): bool => isset($eolNew[$path])));
+$result['eol'] = array_values(array_filter($result['eol'], static fn (string $path): bool => !isset($eolNew[$path])));
+$issues = count($result['differs']) + count($result['missing']) + count($result['eol_new']);
 $isSizes = $result['method'] === 'sizes';
+$commitsWord = ($result['older']['commits'] ?? 1) === 1 ? 'commit' : 'commits';
 $lists = [
     'differs' => [$isSizes ? 'Different size' : 'Different', 'Content differs from the commit.'],
+] + ($result['eol_new'] !== [] ? [
+    'eol_new' => ['Line endings from the ' . $commitsWord, "The $commitsWord the server doesn't have yet changed only these files' line endings, so the code is the same. Ticked, so \"Make it match\" brings the $commitsWord' copies."],
+] : []) + [
     'eol' => ['Line endings only', 'Same as the commit except Windows line endings. Harmless.'],
     'missing' => ['Missing on server', 'In the commit, not on the server.'],
     'extra' => ['Extra on server', 'On the server, not in the commit. Never deleted by the tool.'],
@@ -50,16 +61,20 @@ $hidden = '<input type="hidden" name="_csrf" value="' . e(Http::csrfToken()) . '
 // Files "Make it match" can upload get a checkbox (part of #sync-form): different and
 // missing ones start ticked, line-ending-only ones unticked, unless ticks were saved on
 // the compare (by the assistant: $run['ticks']).
-$pickable = $run['recorded'] ? [] : ['differs' => true, 'missing' => true, 'eol' => false];
+$pickable = $run['recorded'] ? [] : ['differs' => true, 'eol_new' => true, 'missing' => true, 'eol' => false];
 $savedTicks = isset($run['ticks']) && is_array($run['ticks']) ? array_flip($run['ticks']) : null;
+// Speed-up "Tell new changes from older differences": files no commit the server lacks
+// changed. Marked, and unticked to start with.
+$olderInfo = $result['older'] ?? null;
+$older = CompareRun::olderIn($run);
 $ticked = $savedTicks !== null
-    ? count(array_intersect(array_merge($result['differs'], $result['missing'], $result['eol']), $run['ticks']))
-    : count($result['differs']) + count($result['missing']);
+    ? count(array_intersect(array_merge($result['differs'], $result['missing'], $result['eol_new'], $result['eol']), $run['ticks']))
+    : $issues - count($older);
 
 // The ticked files as a folder tree (RunView::pathTree). A folder's checkbox ticks every
 // file in it (the script sets its state from the files); only file checkboxes are sent.
 // Speed-up "Delete extra server files": extra files get boxes too (name delete[], none ticked).
-$renderTree = static function (array $node, string $list, bool $checked, bool $open, string $prefix = '') use (&$renderTree, $savedTicks, $deletedByCommits): string {
+$renderTree = static function (array $node, string $list, bool $checked, bool $open, string $prefix = '') use (&$renderTree, $savedTicks, $deletedByCommits, $older): string {
     $html = '';
     $name = $list === 'extra' ? 'delete[]' : 'files[]';
     foreach ($node['dirs'] as $dir => $child) {
@@ -71,10 +86,13 @@ $renderTree = static function (array $node, string $list, bool $checked, bool $o
     }
     foreach ($node['files'] as $file => $path) {
         // Extra files start unticked, except after a compare of only some commits: those commits deleted them.
-        $ticked = $list === 'extra' ? $deletedByCommits : ($savedTicks !== null ? isset($savedTicks[$path]) : $checked);
+        $isOlder = $list !== 'extra' && isset($older[$path]);
+        $ticked = $list === 'extra' ? $deletedByCommits : ($savedTicks !== null ? isset($savedTicks[$path]) : $checked && !$isOlder);
         $html .= '<li class="tree-file"><label class="checkbox">'
             . '<input type="checkbox" form="sync-form" name="' . $name . '" value="' . e($path) . '" data-list="' . e($list) . '"' . ($ticked ? ' checked' : '') . '>'
-            . '<span class="tree-name" title="' . e($path) . '">' . e((string) $file) . '</span></label></li>';
+            . '<span class="tree-name" title="' . e($path) . '">' . e((string) $file) . '</span>'
+            . ($isOlder ? ' <span class="badge badge-neutral older-badge" title="No commit the server lacks changed this file: it was already different.">older</span>' : '')
+            . '</label></li>';
     }
     return $html;
 };
@@ -85,10 +103,26 @@ $renderTree = static function (array $node, string $list, bool $checked, bool $o
             <strong>The server matches the commit.</strong>
             <span><?= count($result['eol']) ? count($result['eol']) . ' file(s) differ only in line endings, which is harmless.' : 'Every file is the same.' ?></span>
         <?php else: ?>
-            <strong><?= $issues ?> file<?= $issues === 1 ? '' : 's' ?> on the server <?= $issues === 1 ? 'doesn\'t' : 'don\'t' ?> match the commit.</strong>
+            <strong><?= $issues ?> file<?= $issues === 1 ? '' : 's' ?> on the server <?= $issues === 1 ? 'doesn\'t' : 'don\'t' ?> match the commit<?php if ($older !== [] || $result['eol_new'] !== []): ?>:
+                <?= $issues - count($older) ?> from the <?= $olderInfo['commits'] === 1 ? 'commit' : $olderInfo['commits'] . ' commits' ?> the server doesn't have yet<?= $result['eol_new'] !== [] ? ' (' . count($result['eol_new']) . ' of them only line endings)' : '' ?><?php if ($older !== []): ?>, <?= count($older) ?> older difference<?= count($older) === 1 ? '' : 's' ?><?php endif ?><?php endif ?>.</strong>
             <span><?= $run['recorded'] ? 'Its version was recorded with these differences accepted.' : ($scope !== null ? 'Tick the ones to send below, then use "Make it match".' : 'Tick the ones to upload below, then use "Make it match", or record the version as it is.') ?></span>
         <?php endif ?>
     </div>
+
+    <?php if ($older !== []): ?>
+        <div class="notice notice-info older-files">
+            <p><strong><?= count($older) ?> older difference<?= count($older) === 1 ? '' : 's' ?>:</strong>
+                no commit since the server's version <code><?= e(short_sha($olderInfo['base'])) ?></code> changed <?= count($older) === 1 ? 'this file' : 'these files' ?>, so <?= count($older) === 1 ? 'it was' : 'they were' ?> already different before
+                (edited on the server, never uploaded, or kept different on purpose).
+                <?= $run['recorded'] ? '' : (count($older) === 1 ? 'It starts' : 'They start') . ' unticked; tick ' . (count($older) === 1 ? 'it' : 'them') . ' below to send ' . (count($older) === 1 ? 'it' : 'them') . ' too.' ?></p>
+            <ul>
+                <?php foreach (array_slice($olderInfo['paths'], 0, 12) as $path): ?>
+                    <li><code><?= e($path) ?></code> · <?= in_array($path, $result['missing'], true) ? 'missing on server' : 'different' ?></li>
+                <?php endforeach ?>
+            </ul>
+            <?php if (count($older) > 12): ?><p class="meta">And <?= count($older) - 12 ?> more, marked "older" in the lists below.</p><?php endif ?>
+        </div>
+    <?php endif ?>
 
     <?php if ($scope !== null): ?>
         <div class="notice notice-info scope-note">
