@@ -400,3 +400,18 @@ test('discord: off reads nothing; missing setup or a wrong token is reported; se
     check(Settings::get('discord_bot_token') === 'abc.def', 'a blank token field keeps the saved one');
     check(Api::split(str_repeat('x', 4500)) === [str_repeat('x', 2000), str_repeat('x', 2000), str_repeat('x', 500)], 'text without line breaks is split at 2,000');
 });
+
+test('discord: a damaged discord.json or slack.json (zeros after a crash) does not break Settings', function () {
+    file_put_contents(STORAGE_DIR . '/discord.json', str_repeat("\0", 1168));
+    file_put_contents(STORAGE_DIR . '/slack.json', str_repeat("\0", 64));
+    check(DeployTool\Discord\Bridge::status()['threads'] === 0 && DeployTool\Slack\Bridge::status() !== [], 'both bridges read it as a fresh start');
+    unlink(STORAGE_DIR . '/discord.json');
+    unlink(STORAGE_DIR . '/slack.json');
+
+    ob_start();
+    try {
+        DeployTool\View::partial('settings', ['settings' => []]); // throws partway: no protected paths given
+    } catch (\Throwable) {
+    }
+    check(ob_get_clean() === '', 'a page that fails halfway leaves nothing behind for the error page');
+});

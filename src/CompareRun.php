@@ -371,8 +371,8 @@ final class CompareRun
         if (!Settings::on('feature_delete_extras')) {
             throw new \RuntimeException('Deleting extra files is switched off (Settings → Speed-ups).');
         }
-        if (!empty($site['production'])) {
-            throw new \RuntimeException('Production never deletes files automatically. Delete them on the server yourself.');
+        if (!DeployRun::mayDelete(!empty($site['production']))) {
+            throw new \RuntimeException('Production never deletes files automatically. Delete them on the server yourself, or switch on "Allow deleting on production" (Settings → Speed-ups).');
         }
         $extra = array_flip(array_map('strval', $compare['result']['extra'] ?? []));
         $unknown = array_filter($deletes, static fn (string $path): bool => !isset($extra[$path]));

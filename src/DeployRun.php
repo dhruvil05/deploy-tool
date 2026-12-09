@@ -262,6 +262,12 @@ final class DeployRun
             && !($file['action'] === 'delete' && $file['server'] === 'not_found')));
     }
 
+    /** Whether a site may have files deleted: always off production, there only with the speed-up "Allow deleting on production". */
+    public static function mayDelete(bool $production): bool
+    {
+        return !$production || Settings::on('feature_prod_deletes');
+    }
+
     /** Returns an error message, or null when approved. */
     public static function approve(array &$run, array $input): ?string
     {
@@ -286,7 +292,7 @@ final class DeployRun
             return "The server's recorded version changed since you prepared this (did someone else deploy?). Cancel it and prepare again.";
         }
 
-        $run['delete_approved'] = !$run['production'] && !empty($input['approve_deletes']);
+        $run['delete_approved'] = self::mayDelete($run['production']) && !empty($input['approve_deletes']);
         $run['status'] = 'running';
         $run['phase'] = 'upload';
         $run['approved_at'] = time();

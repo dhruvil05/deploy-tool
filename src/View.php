@@ -21,7 +21,12 @@ final class View
     {
         extract($data, EXTR_SKIP);
         ob_start();
-        require APP_ROOT . '/views/' . $view . '.php';
+        try {
+            require APP_ROOT . '/views/' . $view . '.php';
+        } catch (\Throwable $e) {
+            ob_end_clean(); // a page that fails halfway must not leak above the error page
+            throw $e;
+        }
         return (string) ob_get_clean();
     }
 }

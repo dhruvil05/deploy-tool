@@ -127,15 +127,18 @@ final class Controller
         if ($source === null || !Settings::on('feature_auto_fetch')) {
             Http::json(['ok' => false], 404);
         }
+        $job = (string) ($_POST['job'] ?? '');
+        if ($job === '' && Settings::on('feature_background_checks')) {
+            Http::json(['pending' => true, 'job' => Checks::queue('fetch', ['source' => $source['key']])]);
+        }
+        $result = $job === '' ? Checks::run(['type' => 'fetch', 'args' => ['source' => $source['key']]]) : Checks::result($job);
+        if ($result === null) {
+            Http::json(['pending' => true, 'job' => $job]);
+        }
+        if (!$result['ok']) {
+            Http::json(['ok' => false, 'error' => $result['error'] ?? '']);
+        }
         try {
-            try {
-                Sources::fetch($source);
-            } catch (\RuntimeException $e) {
-                if (!Sources::isManaged($source)) {
-                    throw $e;
-                }
-                // a managed copy stopped by malware markers: the card below shows them
-            }
             Http::json(['ok' => true, 'html' => View::partial('local_card', ['local' => LocalStatus::collect($source)])]);
         } catch (\RuntimeException $e) {
             Http::json(['ok' => false, 'error' => $e->getMessage()]);
@@ -390,17 +393,22 @@ final class Controller
     private function siteStatus(): void
     {
         Http::requireToken();
+        session_write_close();
         $site = Sites::get((string) ($_GET['site'] ?? ''));
         if ($site === null) {
             Http::json(['ok' => false, 'error' => 'Unknown site.'], 404);
         }
         $sourceCommit = (string) ($_GET['source_commit'] ?? '');
         $sourceCommit = preg_match('/^[0-9a-f]{40}$/', $sourceCommit) ? $sourceCommit : null;
+        $check = ['type' => 'site', 'args' => ['site' => $site['key'], 'source_commit' => $sourceCommit]];
 
-        try {
-            $status = SiteStatus::check($site, $sourceCommit);
-        } catch (\RuntimeException $e) {
-            $status = ['ok' => false, 'error' => $e->getMessage()];
+        $job = (string) ($_GET['job'] ?? '');
+        if ($job === '' && Settings::on('feature_background_checks')) {
+            Http::json(['pending' => true, 'job' => Checks::queue('site', $check['args'])]);
+        }
+        $status = $job === '' ? Checks::run($check) : Checks::result($job);
+        if ($status === null) {
+            Http::json(['pending' => true, 'job' => $job]);
         }
         Http::json([
             'ok' => $status['ok'],
@@ -593,11 +601,23 @@ final class Controller
             'isDefault' => StorageLocation::isDefault(),
             'fromEnv' => StorageLocation::fromEnvironment(),
             'missing' => STORAGE_MISSING,
-            'bytes' => StorageLocation::size(STORAGE_DIR),
+            'bytes' => self::storageBytes(),
             'runs' => count(glob(RunStore::dir() . '/*.json') ?: []),
             'backups' => count($backups),
             'backupBytes' => array_sum(array_map('filesize', $backups)),
         ];
+    }
+
+    /** The data folder's size, counted at most every 10 minutes: walking every run and backup file slowed every Settings visit. */
+    private static function storageBytes(): int
+    {
+        $file = STORAGE_DIR . '/cache/storage-size.json';
+        $cached = is_file($file) && filemtime($file) > time() - 600 ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_int($cached['bytes'] ?? null)) {
+            $cached = ['bytes' => StorageLocation::size(STORAGE_DIR)];
+            JsonStore::writeFile($file, $cached);
+        }
+        return $cached['bytes'];
     }
 
     /** Settings → Storage: switch the data folder (or back to storage/ here). */

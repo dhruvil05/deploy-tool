@@ -26,8 +26,9 @@ final class LocalStatus
         ];
 
         // The dashboard draws this on every visit, and each git call costs ~0.1 s on Windows:
-        // five calls when the malware results of both commits are already known (Safety caches them).
-        $status['commit'] = $git->commitInfoOf($branch);
+        // two calls (branch tips, then git status) when the malware results are already known (Safety caches them).
+        $tips = $git->branchTips($branch, $remote);
+        $status['commit'] = $tips['commit'];
         if ($status['commit'] === null) {
             $status['error'] = $git->isRepo() ? "Branch $branch was not found in the repository." : 'The folder of this local is not a git repository.';
             return $status;
@@ -35,14 +36,14 @@ final class LocalStatus
         $sha = $status['commit']['sha'];
         $status['malware'] = Safety::malwareFindings($git, $sha);
 
-        $current = Sources::isManaged($source) ? $branch : $git->currentBranch(); // the tool's own copy has no checkout
-        if ($current !== $branch) {
-            $status['warnings'][] = "You have $current checked out, not $branch.";
+        // The tool's own copy has no checkout.
+        if (!Sources::isManaged($source) && !$tips['checked_out']) {
+            $status['warnings'][] = 'You have ' . $git->currentBranch() . " checked out, not $branch.";
         } elseif ($count = count($git->uncommittedFiles())) {
             $status['warnings'][] = "$count file(s) have uncommitted changes. Commit them before deploying.";
         }
 
-        $remoteSha = $git->resolve("refs/remotes/$remote/$branch");
+        $remoteSha = $tips['remote'];
         $status['remote_commit'] = $remoteSha;
         $status['last_fetch'] = $git->lastFetchTime();
         if ($remoteSha === null) {

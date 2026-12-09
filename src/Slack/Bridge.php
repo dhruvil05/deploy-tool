@@ -83,7 +83,7 @@ final class Bridge
     /** For Settings: running or not, connected, when it last heard from Slack, and the last problem. */
     public static function status(): array
     {
-        $state = JsonStore::read('slack');
+        $state = self::state();
         return [
             'running' => self::isRunning(),
             'connected' => !empty($state['connected']),
@@ -171,7 +171,7 @@ final class Bridge
         }
         [$configured, $channel, $users] = self::config();
         $api ??= $configured;
-        $state = JsonStore::read('slack');
+        $state = self::state();
         if (($state['channel'] ?? null) !== $channel) {
             $state = ['channel' => $channel, 'threads' => [], 'used' => [], 'seen' => [], 'bot' => $state['bot'] ?? null];
         }
@@ -195,7 +195,7 @@ final class Bridge
             Ai::$remote = $previous;
         }
         $state['checked_at'] = time();
-        JsonStore::write('slack', $state + JsonStore::read('slack'));
+        JsonStore::write('slack', $state + self::state());
     }
 
     /** @param string[] $users */
@@ -247,8 +247,18 @@ final class Bridge
         return [new Api($bot, $app), $channel, $users];
     }
 
+    /** slack.json only says where reading got to: a damaged file (zeros after a crash) starts it fresh instead of breaking Settings. */
+    private static function state(): array
+    {
+        try {
+            return JsonStore::read('slack');
+        } catch (\RuntimeException) {
+            return [];
+        }
+    }
+
     private static function saveStatus(array $changes): void
     {
-        JsonStore::write('slack', $changes + JsonStore::read('slack'));
+        JsonStore::write('slack', $changes + self::state());
     }
 }

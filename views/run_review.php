@@ -30,14 +30,15 @@ $diffUrl = static fn (string $path, string $extra = ''): string => 'index.php?r=
 $buttonLabel = match (true) {
     $total === 0 => 'Record the version only',
     $isRollback => "Roll back $total file(s)",
-    default => 'Upload ' . count($uploads) . ' file(s)' . ($deletes && !$run['production'] ? ' and handle ' . count($deletes) . ' delete(s)' : ''),
+    default => 'Upload ' . count($uploads) . ' file(s)' . ($deletes && \DeployTool\DeployRun::mayDelete($run['production']) ? ' and handle ' . count($deletes) . ' delete(s)' : ''),
 };
+$prodKeeps = $run['production'] && !\DeployTool\DeployRun::mayDelete(true); // production that never deletes
 ?>
 <section class="section">
     <h2>Review</h2>
     <div class="metrics">
         <div class="metric"><p class="metric-label"><?= $isRollback ? 'Put back' : 'Upload' ?></p><p class="metric-value"><?= count($uploads) ?></p><p class="metric-label"><?= $isRollback ? 'from backup' : "$new new · " . (count($uploads) - $new) . ' changed' ?></p></div>
-        <div class="metric"><p class="metric-label">Delete</p><p class="metric-value"><?= count($deletes) ?></p><p class="metric-label"><?= $isRollback ? 'added by the deploy' : ($run['production'] ? 'listed only on prod' : ($run['type'] === 'sync' ? 'extra files you ticked' : 'removed in git')) ?></p></div>
+        <div class="metric"><p class="metric-label">Delete</p><p class="metric-value"><?= count($deletes) ?></p><p class="metric-label"><?= $isRollback ? 'added by the deploy' : ($prodKeeps ? 'listed only on prod' : ($run['type'] === 'sync' ? 'extra files you ticked' : 'removed in git')) ?></p></div>
         <?php if (!$isRollback): ?>
             <div class="metric"><p class="metric-label">Backed up</p><p class="metric-value"><?= $backedUp ?></p><p class="metric-label">server copies saved</p></div>
             <div class="metric"><p class="metric-label">Skipped</p><p class="metric-value"><?= count($run['skipped']) ?></p><p class="metric-label">protected paths</p></div>
@@ -159,11 +160,12 @@ $buttonLabel = match (true) {
         <?php endif ?>
 
         <?php if ($deletes && !$isRollback): ?>
-            <?php if ($run['production']): ?>
+            <?php if ($prodKeeps): ?>
                 <p class="meta"><?= count($deletes) ?> file(s) were removed in git. Prod never deletes automatically; they're in the export list for you to decide.</p>
             <?php else: ?>
-                <label class="checkbox"><input type="checkbox" name="approve_deletes" value="1" checked>
-                    <span>Also delete the <?= count($deletes) ?> <?= $run['type'] === 'sync' ? 'extra file(s) you ticked on the compare' : 'file(s) removed in git' ?> (their copies are in the backup)</span></label>
+                <?php /* On production the box starts unticked: deleting there is a yes on each run. */ ?>
+                <label class="checkbox"><input type="checkbox" name="approve_deletes" value="1"<?= $run['production'] ? '' : ' checked' ?>>
+                    <span>Also delete the <?= count($deletes) ?> <?= $run['type'] === 'sync' ? 'extra file(s) you ticked on the compare' : 'file(s) removed in git' ?><?= $run['production'] ? ' <strong>from production</strong>' : '' ?> (their copies are in the backup)</span></label>
             <?php endif ?>
         <?php endif ?>
 

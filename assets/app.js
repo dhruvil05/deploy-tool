@@ -7,10 +7,19 @@
         if (sourceCommit) {
             params.set('source_commit', sourceCommit);
         }
-        const response = await fetch('index.php?' + params, {
-            headers: { Accept: 'application/json', 'X-CSRF-Token': token },
-        });
-        const data = await response.json();
+        let data;
+        for (;;) {
+            const response = await fetch('index.php?' + params, {
+                headers: { Accept: 'application/json', 'X-CSRF-Token': token },
+            });
+            data = await response.json();
+            if (!data.pending) {
+                break;
+            }
+            // Speed-up "Dashboard checks in the background": the check runs elsewhere; ask again.
+            params.set('job', data.job);
+            await new Promise((done) => setTimeout(done, 700));
+        }
         if (!data.html) {
             throw new Error(data.error || 'No status returned');
         }
@@ -147,7 +156,12 @@
                 const body = new FormData();
                 body.append('_csrf', token);
                 body.append('source', source);
-                const answer = await (await fetch('index.php?r=fetch-quiet', { method: 'POST', headers: { Accept: 'application/json' }, body })).json();
+                let answer = await (await fetch('index.php?r=fetch-quiet', { method: 'POST', headers: { Accept: 'application/json' }, body })).json();
+                while (answer.pending) {
+                    await new Promise((done) => setTimeout(done, 1500));
+                    body.set('job', answer.job);
+                    answer = await (await fetch('index.php?r=fetch-quiet', { method: 'POST', headers: { Accept: 'application/json' }, body })).json();
+                }
                 const card = document.querySelector('.js-local-card');
                 if (answer.ok && card) {
                     card.outerHTML = answer.html; // escaped by the server's template

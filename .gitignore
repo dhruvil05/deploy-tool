@@ -2,3 +2,4 @@
 !/storage/.htaccess
 .claude/
 .env
+/php/

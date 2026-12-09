@@ -182,6 +182,30 @@ final class Git
         return ['sha' => $sha, 'subject' => $subject, 'date' => $date, 'author' => $author];
     }
 
+    /**
+     * In one git call (each costs ~0.1 s on Windows): $branch's commit details, whether it is
+     * checked out, and the commit of $remote/$branch.
+     *
+     * @return array{commit: array{sha: string, subject: string, date: string, author: string}|null, checked_out: bool, remote: string|null}
+     */
+    public function branchTips(string $branch, string $remote): array
+    {
+        $local = "refs/heads/$branch";
+        $tracking = "refs/remotes/$remote/$branch";
+        [, $stdout] = $this->run(['for-each-ref', '--format=%(refname)%1f%(HEAD)%1f%(objectname)%1f%(subject)%1f%(committerdate:iso)%1f%(authorname)', $local, $tracking]);
+        $tips = ['commit' => null, 'checked_out' => false, 'remote' => null];
+        foreach (explode("\n", trim($stdout)) as $line) {
+            [$ref, $head, $sha, $subject, $date, $author] = explode("\x1f", $line) + ['', '', '', '', '', ''];
+            if ($ref === $local) {
+                $tips['commit'] = ['sha' => $sha, 'subject' => $subject, 'date' => $date, 'author' => $author];
+                $tips['checked_out'] = $head === '*';
+            } elseif ($ref === $tracking) {
+                $tips['remote'] = $sha;
+            }
+        }
+        return $tips;
+    }
+
     /** @return array{0: int, 1: int} commits only in $a, and only in $b (one call for both directions) */
     public function aheadBehind(string $a, string $b): array
     {
@@ -337,7 +361,7 @@ final class Git
 
     public function lastFetchTime(): ?int
     {
-        $file = ($this->gitDir ?? $this->ok(['rev-parse', '--absolute-git-dir'])) . '/FETCH_HEAD';
+        $file = ($this->gitDir ?? (is_dir($this->repo . '/.git') ? $this->repo . '/.git' : $this->ok(['rev-parse', '--absolute-git-dir']))) . '/FETCH_HEAD';
         return is_file($file) ? (int) filemtime($file) : null;
     }
 }

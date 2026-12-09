@@ -29,6 +29,7 @@ final class Settings
         'feature_promote' => ['Promote to the next site', "When a deploy finishes, its page offers to prepare the same commit for the next site in the pipeline (staging → prod). You still review and approve it.", 'Off: you start the next deploy from the dashboard.'],
         'feature_review_insights' => ['Review insights', 'The review groups files by folder with lines added and removed, marks risky files (config, .htaccess, dependencies, routes), and shows each file\'s changes in place.', 'Off: the plain file list.'],
         'feature_auto_fetch' => ['Check GitHub in the background', 'While the dashboard is open, it fetches the latest commits every 10 minutes (and when it opens, if the last fetch is older), so "GitHub has N commits" is always current. Branches and files never change.', 'Off: you click "Fetch from GitHub" yourself.'],
+        'feature_background_checks' => ['Dashboard checks in the background', "The dashboard's check of each site (FTP or SSH) and its quiet fetch from GitHub run in a separate PHP process, so the next page you open doesn't wait for slow servers. If that process can't start, the page does the checks itself after a few seconds.", 'Off: the page does the checks itself, and the next page you open waits until they finish.'],
         'feature_run_index' => ['Fast history', 'Keeps a small index of past runs, so the dashboard and History open quickly however long the history gets.', 'Off: every run file is read on each load.'],
         'feature_release_notes' => ['Release notes', "Each deploy lists the commits it brings, with their authors, and a button that copies them as text for Slack or email.", 'Off: no commit list on the run page.'],
         'feature_notify' => ['Messages to Slack, Teams or Discord', 'When a deploy, match or rollback finishes, waits for SQL or fails, a short message goes to the chat webhook below.', 'Off, or no webhook: no messages.'],
@@ -36,7 +37,8 @@ final class Settings
         'feature_three_way' => ['Three-way view for server edits', 'For a file someone changed directly on the server, one page shows the edit, what your upload does to it, and which lines from the server would be lost, so a hotfix is never overwritten unnoticed.', 'Off: "Server edits" and "Changes" as two separate pages.'],
         'feature_debug_flags' => ['Flag leftover debug code', 'The review lists debug calls in the lines a deploy adds (var_dump, print_r, dd, die, console.log, debugger, phpinfo), with file and line, so they don\'t reach a live site.', 'Off: no debug-code check.'],
         'feature_commit_files' => ['Files of each commit', 'The dashboard, compare and run pages show the commits involved, each with the files it changed as folders; click a file to see its changes. Several commits get one tree each.', 'Off: no commit file trees.'],
-        'feature_delete_extras' => ['Delete extra server files with "Make it match"', 'On a compare of a non-production site, "Extra on server" gets tick boxes (none ticked): the ticked files, usually ones deleted in git but left on the server, are deleted by "Make it match", after a backup, with the usual review and Roll back. Production never deletes.', 'Off: extra files always stay.'],
+        'feature_delete_extras' => ['Delete extra server files with "Make it match"', 'On a compare of a non-production site, "Extra on server" gets tick boxes (none ticked): the ticked files, usually ones deleted in git but left on the server, are deleted by "Make it match", after a backup, with the usual review and Roll back. Production only with "Allow deleting on production".', 'Off: extra files always stay.'],
+        'feature_prod_deletes' => ['Allow deleting on production', 'Production sites can delete files like staging: files removed in git at a deploy, and extra files you tick on a compare with "Make it match" (that also needs "Delete extra server files"). The review shows a delete box that starts unticked on production, on top of the typed site key, so nothing is deleted unless you tick it on that run. Deleted files are in the run backup and Roll back puts them back. The assistant never deletes on production.', 'Off: production never deletes; removed files are only listed.'],
         'feature_server_watch' => ['Watch servers for changes', 'Every few hours (set below) each site\'s files are read, the way a compare reads them, and compared with the last time. Files changed, added or removed that no deploy of the tool made (a hotfix on the server, or a hack) are listed on the site\'s card and sent to your chat apps, and the top folder\'s build files are scanned for malware markers. On FTP sites this uploads the compare\'s small temporary file each time. Off by default.', 'Off: servers are only read when you compare.'],
         'feature_uptime' => ['Uptime and certificate monitor', 'Every few minutes (set below) each site with an address loads its check pages and reads its HTTPS certificate. You hear when a site goes down, when it is back, and while its certificate ends within 14 days; the site\'s card shows its state. Off by default.', 'Off: sites are only checked after a deploy.'],
         'feature_post_commands' => ['Commands after a deploy', 'SSH and folder sites can list commands (on the site\'s page), such as composer install or php artisan migrate. They show at the review and run on the server after the upload; their output is in the log and a failed command stops the run.', 'Off: no commands run, even when a site lists some.'],
@@ -97,6 +99,7 @@ final class Settings
             'feature_slack_bridge' => '0', // needs a Slack app set up first
             'feature_server_watch' => '0', // reads every server on a timer
             'feature_uptime' => '0', // loads every site on a timer
+            'feature_prod_deletes' => '0', // production never deleted files before: opt in
             'watch_hours' => '6',
             'monitor_minutes' => '5',
         ] + array_fill_keys(array_keys(self::FEATURES), '1');
@@ -108,7 +111,7 @@ final class Settings
      */
     public const FEATURE_GROUPS = [
         'deploy' => ['Deploying', 'Fewer steps and faster uploads, with a safety net.', [
-            'feature_fast_verify', 'feature_bundle_upload', 'feature_commit_compare', 'feature_outside_selection', 'feature_older_differences', 'feature_promote', 'feature_post_commands', 'feature_db_backup', 'feature_delete_extras',
+            'feature_fast_verify', 'feature_bundle_upload', 'feature_commit_compare', 'feature_outside_selection', 'feature_older_differences', 'feature_promote', 'feature_post_commands', 'feature_db_backup', 'feature_delete_extras', 'feature_prod_deletes',
         ]],
         'review' => ['Reviewing', 'See what a deploy brings before you approve it.', [
             'feature_review_insights', 'feature_detect_sql', 'feature_debug_flags', 'feature_three_way', 'feature_commit_files', 'feature_release_notes',
@@ -126,7 +129,7 @@ final class Settings
             'feature_streaming', 'feature_quick_commands', 'feature_explain',
         ]],
         'tool' => ['The tool itself', 'Keeps pages quick as your history grows.', [
-            'feature_run_index',
+            'feature_run_index', 'feature_background_checks',
         ]],
     ];
 
@@ -137,6 +140,7 @@ final class Settings
         'feature_promote' => 'After a deploy, prepare the same commit for the next site in one click.',
         'feature_review_insights' => 'Groups the review by folder, marks risky files, previews changes in place.',
         'feature_auto_fetch' => 'Fetches from GitHub every 10 minutes while the dashboard is open.',
+        'feature_background_checks' => "Slow site and GitHub checks don't hold up the next page.",
         'feature_run_index' => 'A small index keeps the dashboard and History quick.',
         'feature_release_notes' => 'Lists each deploy\'s commits, ready to copy for Slack or email.',
         'feature_notify' => 'A short message to a chat channel when a deploy finishes, fails or waits for SQL.',
@@ -144,7 +148,8 @@ final class Settings
         'feature_three_way' => 'For a file edited on the server: which of its lines an upload would lose.',
         'feature_debug_flags' => 'Points out var_dump, dd, console.log and the like in a deploy\'s new lines.',
         'feature_commit_files' => 'Each commit with the files it changed, as folders, on several pages.',
-        'feature_delete_extras' => '"Make it match" can delete server files you tick (never on production).',
+        'feature_delete_extras' => '"Make it match" can delete server files you tick (production only with the switch below).',
+        'feature_prod_deletes' => 'Production can delete files too, only when you tick the box on that run.',
         'feature_server_watch' => 'Every few hours, lists files changed on a server outside the tool, and scans for malware.',
         'feature_uptime' => 'Every few minutes, checks each site is up and its certificate isn\'t ending.',
         'feature_post_commands' => 'Runs a site\'s commands (composer install, migrations…) after the upload.',

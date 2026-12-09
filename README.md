@@ -38,6 +38,13 @@ The screenshots show a demo project ("Acme Shop") with two folder sites, staging
 
 Either double-click `start.bat` (or run it from a terminal) and open http://127.0.0.1:8090.
 
+No PHP on the computer? Download PHP 8.3 for Windows ("VS16 x64 Thread Safe" zip from
+https://windows.php.net/download) and unzip it into a folder named `php` next to `start.bat`.
+`start.bat` uses that folder first and, the first time, writes a `php\php.ini` that turns on
+the extensions the tool needs (curl, mbstring, openssl). Without it, it uses the `php` on PATH,
+and says what to do when there is none. The tool also needs Git for Windows (and OpenSSH, built
+into Windows 10 and 11, for SSH sites).
+
 Or, with Laragon's Apache running, open http://localhost/deploy-tool/.
 `.htaccess` limits Apache to this computer (`Require local`) and to the app's own files.
 
@@ -69,7 +76,8 @@ This tool can deploy to production with saved passwords, so it guards itself:
   connects to servers whose key you trusted on the site's page; the fingerprint helper and the
   site check verify HTTPS certificates.
 - **Deploys:** files always come from git commits, never from the working folder; production
-  needs the typed site key and never deletes files.
+  needs the typed site key and never deletes files (unless you switch on *Allow deleting on
+  production* and tick the delete box on that run).
 - **AI assistant:** it only acts on the chat's own local, asks or refuses per Settings → AI
   permissions, never sees passwords, can't move a site with a saved password to another server,
   add folder sites or point a local at another repository, and treats file contents and server
@@ -117,7 +125,7 @@ uploaded, overwritten, deleted or read. See Settings.
 
 Optional extras, each switched on or off on its own. All are on by default except "Upload big
 FTP deploys in one go", the Discord and Slack chats, "Watch servers for changes" and the uptime
-monitor, which need setting up or run on a timer. Off, the tool works exactly as before.
+monitor, which need setting up or run on a timer, and "Allow deleting on production". Off, the tool works exactly as before.
 
 ![Settings → Speed-ups: the extras in groups, each with its own switch](docs/screenshots/settings-speedups.png)
 
@@ -205,6 +213,11 @@ monitor, which need setting up or run on a timer. Off, the tool works exactly as
   still untick the delete), backup first and **Roll back**. Protected paths are skipped and
   production never deletes. Normal deploys already delete files removed in git between the
   server's recorded version and the new commit.
+- **Allow deleting on production** (off by default): production deletes like staging, both
+  files removed in git at a deploy and extra files you tick on a compare. The review's delete
+  box starts unticked on production, on top of the typed site key, so nothing is deleted unless
+  you tick it on that run. Deleted files are in the run's backup and **Roll back** puts them
+  back. The assistant never deletes on production.
 - **Pull from GitHub:** when GitHub has commits your local doesn't, the dashboard offers
   **Pull N commits**. It fetches, then only fast-forwards: it refuses with uncommitted changes,
   another branch checked out, or when both sides have new commits (merge those yourself). It
@@ -222,6 +235,11 @@ monitor, which need setting up or run on a timer. Off, the tool works exactly as
   or alters tables are listed before you prepare a deploy, at the review and at the SQL step.
 - **Check GitHub in the background:** while the dashboard is open it fetches every 10 minutes
   (and on opening, when the last fetch is older). Branches and files never change.
+- **Dashboard checks in the background:** the check of each site (FTP/SSH) and the quiet fetch
+  from GitHub run in a separate PHP process (`src/checks-worker.php`, ends after 10 idle
+  minutes), so the next page you open never waits for a slow server. `php -S` answers one
+  request at a time, which is why this matters there. If the process can't start, the page
+  does the checks itself after a few seconds.
 - **Fast history:** a small index of past runs in `cache/`, so the dashboard and History stay
   quick however long the history gets. Rebuilt by itself; deleting it is harmless.
 - **Release notes:** a deploy's page lists the commits it brings, with a "Copy as text" button.
@@ -377,7 +395,7 @@ server** link from **Test connection** again, or just reply yes / no to its ques
 - From Discord the assistant never does more than AI permissions allow, and with the default
   choice every action waits for your ✅. Only reactions and replies from listed user IDs count.
 - Approving a production deploy or match is refused from Discord: open its review page in the
-  tool and type the site key. Production also never deletes files.
+  tool and type the site key. The assistant never deletes files on production.
 - The bot token is stored encrypted like your FTP passwords, and never appears in messages.
 - Answers leave this computer: the assistant keeps them short and doesn't paste file contents
   unless you ask. The bot never @mentions anyone.

@@ -45,14 +45,15 @@ $lists = [
     'missing' => ['Missing on server', 'In the commit, not on the server.'],
     'extra' => ['Extra on server', 'On the server, not in the commit. Never deleted by the tool.'],
 ];
-$canDelete = !$run['recorded'] && empty($run['production']) && \DeployTool\Settings::on('feature_delete_extras') && empty(\DeployTool\Sites::get($run['site'])['production'] ?? false);
+$isProduction = !empty($run['production']) || !empty(\DeployTool\Sites::get($run['site'])['production'] ?? false);
+$canDelete = !$run['recorded'] && \DeployTool\Settings::on('feature_delete_extras') && \DeployTool\DeployRun::mayDelete($isProduction);
 if ($canDelete) {
     $lists['extra'][1] = 'On the server, not in the commit. Only the ones you tick are deleted, by "Make it match".';
 }
 // Speed-up "Compare only some commits": only those commits' files were compared.
 $scope = $run['scope'] ?? null;
 $shared = $result['shared'] ?? null;
-$deletedByCommits = $scope !== null;
+$deletedByCommits = $scope !== null && !$isProduction; // on production nothing starts ticked for deletion
 if ($scope !== null) {
     $lists['extra'] = ['Removed by these commits', $canDelete ? 'Still on the server; the commits deleted them. Ticked ones are deleted by "Make it match".' : 'Still on the server; the commits deleted them. Delete them on the server yourself (production never deletes automatically).'];
 }

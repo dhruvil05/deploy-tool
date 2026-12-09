@@ -23,7 +23,7 @@ if (\DeployTool\Settings::on('feature_quick_commands')) {
 <?php if (!$enabled): ?>
     <div class="card empty-state">
         <p>The assistant is switched off.</p>
-        <a class="button" href="index.php?r=settings#ai_base_url">Turn it on in Settings</a>
+        <a class="button" href="index.php?r=settings&amp;tab=ai#ai_base_url">Turn it on in Settings</a>
     </div>
 <?php else: ?>
 <div class="chat-layout">

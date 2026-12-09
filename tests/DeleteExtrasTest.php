@@ -109,3 +109,20 @@ test('delete extras: the compare page offers unticked delete boxes for extra fil
     check(substr_count($html, 'name="delete[]"') === 3 && !preg_match('/name="delete\[\]"[^>]*checked/', $html), 'three extra files, none ticked');
     check(str_contains($html, 'name="files[]" value="index.php"') && str_contains($html, 'js-delete-count'), 'uploads keep their own boxes; a delete count is shown');
 });
+
+test('delete extras: production deletes only with "Allow deleting on production" and the delete box ticked on the run', function () {
+    [$compare, $site] = extrasSetup(true);
+    JsonStore::write('settings', ['deployer_name' => 'Tester', 'background_runs' => '0', 'feature_prod_deletes' => '1']);
+    $html = DeployTool\View::partial('compare_result', ['run' => $compare + ['recorded' => false, 'production' => true]]);
+    check(substr_count($html, 'name="delete[]"') === 3, 'switch on: production gets delete boxes on the compare page');
+
+    $run = stepUntilWaiting(CompareRun::createSync($compare, ['index.php'], false, ['old.php'])['id']);
+    check($run['status'] === 'review', 'stops at the review: ' . ($run['error'] ?? ''));
+    $review = DeployTool\View::partial('run_review', ['run' => $run]);
+    check(str_contains($review, 'name="approve_deletes" value="1">') && str_contains($review, 'from production'), 'the review box starts unticked on production');
+    check(DeployRun::approve($run, ['confirm' => 'stg', 'ack_warnings' => '1', 'approve_deletes' => '1']) === null, 'approved with the delete box');
+    RunStore::save($run);
+    $run = stepUntilWaiting($run['id']);
+    check(in_array($run['status'], ['sql', 'done'], true), 'finished: ' . ($run['error'] ?? $run['status']));
+    check(!is_file("$site/old.php") && Backup::get($run['id'], 'old.php') === 'old', 'deleted on production, kept in the backup');
+});

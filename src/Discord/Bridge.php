@@ -80,7 +80,7 @@ final class Bridge
     /** For Settings: running or not, when it last read Discord, and the last problem. */
     public static function status(): array
     {
-        $state = JsonStore::read('discord');
+        $state = self::state();
         return [
             'running' => self::isRunning(),
             'checked_at' => $state['checked_at'] ?? null,
@@ -116,7 +116,7 @@ final class Bridge
     private static function round(Api $api, Outbox $out, array $users): void
     {
         $channel = $out->channel();
-        $state = JsonStore::read('discord');
+        $state = self::state();
         if (($state['channel'] ?? null) !== $channel) {
             $state = ['channel' => $channel, 'last' => [], 'threads' => [], 'used' => []]; // another channel: start fresh
         }
@@ -198,9 +198,19 @@ final class Bridge
         JsonStore::write('discord', $state);
     }
 
+    /** discord.json only says where reading got to: a damaged file (zeros after a crash) starts it fresh instead of breaking Settings. */
+    private static function state(): array
+    {
+        try {
+            return JsonStore::read('discord');
+        } catch (\RuntimeException) {
+            return [];
+        }
+    }
+
     private static function saveStatus(array $changes): void
     {
-        JsonStore::write('discord', $changes + JsonStore::read('discord'));
+        JsonStore::write('discord', $changes + self::state());
     }
 
 }

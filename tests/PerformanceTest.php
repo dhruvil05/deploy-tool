@@ -37,12 +37,15 @@ function perfSetup(): array
     return [$source, $git];
 }
 
-test('performance: the dashboard\'s local status takes 5 git calls once commits were checked for malware; same results', function () {
+test('performance: the dashboard\'s local status takes 3 git calls once commits were checked for malware; same results', function () {
     [$source, $git] = perfSetup();
     $first = LocalStatus::collect(Sources::get('clone'));
     check($first['ahead'] === 1 && $first['behind'] === 2 && $first['commit']['subject'] === 'mine' && $first['error'] === null, 'ahead 1, behind 2, the right commit: ' . json_encode([$first['ahead'], $first['behind']]));
     $calls = gitCalls(static fn () => LocalStatus::collect(Sources::get('clone')));
-    check($calls <= 5, "5 git calls or fewer after the first visit (was 22): $calls");
+    check($calls <= 3, "3 git calls or fewer after the first visit (was 22, then 5): $calls");
+    $git->okRaw(['checkout', '-q', '-b', 'other']);
+    check(in_array('You have other checked out, not main.', LocalStatus::collect(Sources::get('clone'))['warnings'], true), 'another branch checked out still says which');
+    $git->okRaw(['checkout', '-q', 'main']);
 
     file_put_contents($source['repo_path'] . '/index.php', 'edited');
     $dirty = LocalStatus::collect(Sources::get('clone'));
