@@ -26,6 +26,7 @@ final class RunController
             'run-cancel' => $this->cancel(),
             'run-abandon' => $this->abandon(),
             'run-sql-done' => $this->sqlDone(),
+            'run-sql-save' => $this->sqlSave(),
             'run-rollback' => $this->rollback(),
             'run-diff' => $this->diff(),
             'run-explain' => $this->explain(),
@@ -204,8 +205,9 @@ final class RunController
         $error = $run['type'] === 'rollback' ? RollbackRun::approve($run, $_POST) : DeployRun::approve($run, $_POST);
         if ($error !== null) {
             Http::flash('danger', $error);
-        } else {
-            RunStore::save($run);
+        }
+        if ($error === null || $run['status'] === 'review') {
+            RunStore::save($run); // a refused review keeps the SQL typed there; a running run is never overwritten
         }
         Http::redirect('r=run&id=' . urlencode($run['id']));
     }
@@ -268,6 +270,39 @@ final class RunController
             RunStore::save($run);
         }
         Http::redirect('r=run&id=' . urlencode($run['id']));
+    }
+
+    /**
+     * Speed-up "Run SQL with a deploy": the review's "Check SQL" and "Add" buttons: keeps the
+     * SQL boxes with the run (adding a .sql file from this run's commit to one), approves nothing.
+     */
+    private function sqlSave(): void
+    {
+        Http::requirePost();
+        $run = $this->run((string) ($_POST['id'] ?? ''));
+        $before = (string) ($_POST['sql_before'] ?? '');
+        $after = (string) ($_POST['sql_after'] ?? '');
+        $file = (string) ($_POST['add_file'] ?? '');
+        $error = null;
+        if ($file !== '') {
+            try {
+                $contents = DeployRun::sqlFile($run, $file);
+                if (($_POST['add_to'] ?? '') === 'after') {
+                    $after = DeployRun::withSqlFile($after, $file, $contents);
+                } else {
+                    $before = DeployRun::withSqlFile($before, $file, $contents);
+                }
+            } catch (\RuntimeException $e) {
+                $error = $e->getMessage();
+            }
+        }
+        $error ??= DeployRun::saveSql($run, $before, $after);
+        if ($error !== null) {
+            Http::flash('danger', $error);
+        } else {
+            RunStore::save($run);
+        }
+        Http::redirect('r=run&id=' . urlencode($run['id']) . '#sql');
     }
 
     private function rollback(): void

@@ -65,6 +65,29 @@
         });
     });
 
+    // Site page (speed-up "Run SQL with a deploy"): "Test database" with the saved settings.
+    document.querySelectorAll('.js-db-test').forEach((button) => {
+        button.addEventListener('click', async () => {
+            const result = button.parentElement.querySelector('.js-db-test-result');
+            result.className = 'meta js-db-test-result';
+            result.textContent = 'Connecting…';
+            button.disabled = true;
+            try {
+                const body = new FormData();
+                body.append('_csrf', token);
+                body.append('site', button.dataset.site);
+                const data = await (await fetch('index.php?r=db-test', { method: 'POST', headers: { Accept: 'application/json' }, body })).json();
+                result.className = 'js-db-test-result ' + (data.ok ? 'success-text' : 'error-text');
+                result.textContent = data.message;
+            } catch (error) {
+                result.className = 'js-db-test-result error-text';
+                result.textContent = 'The tool did not answer. Check that it is still running.';
+            } finally {
+                button.disabled = false;
+            }
+        });
+    });
+
     document.querySelectorAll('form.js-confirm').forEach((form) => {
         form.addEventListener('submit', (event) => {
             if (!window.confirm(form.dataset.confirm)) {
@@ -1703,17 +1726,22 @@
                 for (const run of card.querySelectorAll('.js-approval')) {
                     const key = run.querySelector('.js-approval-key');
                     const ack = run.querySelector('.js-approval-ack');
+                    const sql = run.querySelector('.js-approval-sql');
                     const problem = key.value.trim() !== key.dataset.site ? `Type ${key.dataset.site} exactly to approve.`
-                        : (ack && !ack.checked ? 'Tick the box to confirm you checked the warnings.' : '');
+                        : (ack && !ack.checked ? 'Tick the box to confirm you checked the warnings.'
+                            : (sql && !sql.checked ? 'Tick the box to confirm you checked the SQL.' : ''));
                     if (problem) {
                         cardError.textContent = problem;
                         cardError.hidden = false;
-                        (problem.startsWith('Tick') ? ack : key).focus();
+                        (problem.startsWith('Tick') ? (ack && !ack.checked ? ack : sql) : key).focus();
                         return;
                     }
                     fields[`approve[${run.dataset.run}][key]`] = key.value.trim();
                     if (ack) {
                         fields[`approve[${run.dataset.run}][ack]`] = '1';
+                    }
+                    if (sql) {
+                        fields[`approve[${run.dataset.run}][sql]`] = '1';
                     }
                 }
             }

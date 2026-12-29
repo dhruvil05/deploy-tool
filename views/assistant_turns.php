@@ -119,6 +119,26 @@ $icon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="cur
                                         <label class="checkbox"><input type="checkbox" class="js-approval-ack"> <span>I checked the warning<?= count($warnings) === 1 ? '' : 's' ?></span></label>
                                     </div>
                                 <?php endif ?>
+                                <?php // Permission "Run SQL with deploys": the SQL is ticked by the user here, never by the model. ?>
+                                <?php $runSql = ['before the upload' => $run['sql']['before'] ?? [], 'after the upload' => $run['sql']['after'] ?? []]; ?>
+                                <?php if ($runSql['before the upload'] || $runSql['after the upload']): ?>
+                                    <div class="chat-approval-warnings">
+                                        <strong>SQL on the production database</strong>
+                                        <?php foreach ($runSql as $when => $statements): ?>
+                                            <?php if ($statements): ?>
+                                                <p class="meta"><?= count($statements) ?> statement<?= count($statements) === 1 ? '' : 's' ?> <?= e($when) ?>:</p>
+                                                <?php $flags = \DeployTool\Database::risky($statements); ?>
+                                                <ul>
+                                                    <?php foreach (array_slice($statements, 0, 8, true) as $i => $statement): ?>
+                                                        <li><code><?= e(mb_strimwidth((string) preg_replace('/\s+/', ' ', $statement), 0, 160, '…')) ?></code><?php if (isset($flags[$i])): ?> <span class="badge badge-warning"><?= e($flags[$i]) ?></span><?php endif ?></li>
+                                                    <?php endforeach ?>
+                                                    <?php if (count($statements) > 8): ?><li class="meta">and <?= count($statements) - 8 ?> more on the run's page</li><?php endif ?>
+                                                </ul>
+                                            <?php endif ?>
+                                        <?php endforeach ?>
+                                        <label class="checkbox"><input type="checkbox" class="js-approval-sql"> <span>I checked the SQL. Run it on production.</span></label>
+                                    </div>
+                                <?php endif ?>
                                 <label class="chat-approval-key">
                                     <span>Type <code><?= e($run['site']) ?></code> to approve</span>
                                     <input type="text" class="js-approval-key" data-site="<?= e($run['site']) ?>" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Site key">

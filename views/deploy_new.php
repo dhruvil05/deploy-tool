@@ -94,7 +94,9 @@ if ($changes !== null && !$upToDate && \DeployTool\Settings::on('feature_detect_
     <?php if ($databaseChanges): ?>
         <div class="notice notice-warning sql-files">
             <strong>This deploy changes the database: <?= count($databaseChanges) ?> file<?= count($databaseChanges) === 1 ? '' : 's' ?>.</strong>
-            Have the SQL ready: after the upload, the deploy waits at the SQL step until you run it.
+            <?= \DeployTool\Database::reachable($site)
+                ? 'The review lets you add the SQL to run before or after the upload (or run it yourself at the SQL step).'
+                : 'Have the SQL ready: after the upload, the deploy waits at the SQL step until you run it.' ?>
             <ul><?php foreach (array_slice($databaseChanges, 0, 12, true) as $path => $why): ?><li><code><?= e($path) ?></code> · <?= e($why) ?></li><?php endforeach ?></ul>
             <?php if (count($databaseChanges) > 12): ?><p class="meta">And <?= count($databaseChanges) - 12 ?> more.</p><?php endif ?>
         </div>

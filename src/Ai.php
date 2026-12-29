@@ -33,6 +33,7 @@ final class Ai
         'prepare' => ['Prepare deploys and "Make it match"', "Runs the checks and backs up the server's files, then stops at the review. Nothing on the server changes.", true, 'safe', false],
         'review_files' => ['Tick and untick files', 'Changes the ticks on a compare, or leaves files out of a run waiting for review. Starts nothing.', true, 'safe', false],
         'approve' => ['Approve deploys and matches', 'Uploads a reviewed run once you approve it in the chat, after it showed you the files and any warnings. On production the chat shows a card where you type the site key yourself, every time.', false, 'server', false],
+        'run_sql' => ['Run SQL with deploys', "Adds SQL you give in the chat (or a .sql file from the deploy) to a run waiting for review, to run on the site's database before or after the upload. The chat lists every statement and flags risky ones; nothing runs until the run is approved: with \"Approve\" also on after you say yes, or by you on the run's page. On production you tick the SQL yourself on the card where you type the site key.", false, 'server', false],
         'sql' => ['Mark the SQL step done', 'Finishes a deploy when you say the database changes are done or not needed.', false, 'server', false],
         'retry' => ['Retry failed runs', 'Runs a failed deploy, match or compare again from where it stopped.', false, 'server', true],
         'rollback' => ['Roll back deploys', 'Prepares a rollback for review. With "Approve" also on, it approves it when you say so.', false, 'server', true],

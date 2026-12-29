@@ -7,6 +7,7 @@ namespace DeployTool\Ai;
 use DeployTool\Ai;
 use DeployTool\CommitFiles;
 use DeployTool\CompareRun;
+use DeployTool\Database;
 use DeployTool\DeployRun;
 use DeployTool\DiffView;
 use DeployTool\LocalStatus;
@@ -83,6 +84,13 @@ final class Tools
                 'run_id' => ['type' => 'string'],
                 'warnings_checked' => ['type' => 'boolean', 'description' => 'True only if the user saw the run\'s warnings ("Edited on server" and similar) and still wants it.'],
                 'delete_files' => ['type' => 'boolean', 'description' => 'Also delete the files removed in git, when the run has any. Default true, as on the review page.'],
+                'sql_checked' => ['type' => 'boolean', 'description' => 'True only if the user saw the run\'s SQL, including the risky statements set_run_sql or get_run flagged, and still wants it run.'],
+            ], 'required' => ['run_id']]],
+            ['name' => 'set_run_sql', 'description' => "Sets the SQL a deploy or match waiting for review runs on the site's database: 'before' runs right after approval and before any file is uploaded (a failed statement stops the deploy with no file changed), 'after' runs after the upload. Only for sites whose page sets the database (get_run says so). Replaces what you pass; leave one out to keep it, an empty string clears it. 'files' adds .sql files the run uploads. Runs nothing: show the user every statement it returns, say which are risky, and approve only when they say yes.", 'parameters' => ['properties' => [
+                'run_id' => ['type' => 'string'],
+                'before' => ['type' => 'string', 'description' => 'SQL to run before the upload, as in a .sql file (; between statements, DELIMITER works).'],
+                'after' => ['type' => 'string', 'description' => 'SQL to run after the upload, e.g. dropping columns the old code still used.'],
+                'files' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['path' => ['type' => 'string'], 'when' => ['type' => 'string', 'enum' => ['before', 'after']]], 'required' => ['path']], 'description' => '.sql files of this run to add (default: before).'],
             ], 'required' => ['run_id']]],
             ['name' => 'wait_for_run', 'description' => 'Waits for a run to finish its current work (a compare to finish, a deploy or match to reach the review) for up to the given seconds, then returns its details like get_run.', 'parameters' => ['properties' => [
                 'run_id' => ['type' => 'string'],
@@ -157,6 +165,7 @@ final class Tools
         'set_review_files' => 'review_files',
         'set_compare_ticks' => 'review_files',
         'approve_run' => 'approve',
+        'set_run_sql' => 'run_sql',
         'confirm_sql_done' => 'sql',
         'retry_run' => 'retry',
         'prepare_rollback' => 'rollback',
@@ -174,6 +183,7 @@ final class Tools
     {
         return array_values(array_filter(self::definitions(), static fn (array $tool): bool => (!isset(self::NEEDS[$tool['name']]) || Ai::can(self::NEEDS[$tool['name']]))
             && ($tool['name'] !== 'pull_local' || Settings::on('feature_git_pull'))
+            && ($tool['name'] !== 'set_run_sql' || Settings::on('feature_run_sql'))
             && ($tool['name'] !== 'commits_not_on_site' || Settings::on('feature_commit_compare'))));
     }
 
@@ -220,6 +230,7 @@ final class Tools
                 'fetch_local' => [self::fetchLocal(), 'index.php'],
                 'pull_local' => [self::pullLocal(), 'index.php'],
                 'confirm_sql_done' => self::confirmSqlDone(self::text($arguments, 'run_id')),
+                'set_run_sql' => self::setRunSql(self::text($arguments, 'run_id'), $arguments),
                 'retry_run' => self::retryRun(self::text($arguments, 'run_id')),
                 'prepare_rollback' => self::prepareRollback(self::text($arguments, 'run_id')),
                 'record_version' => self::recordVersion(self::text($arguments, 'compare_run_id'), !empty($arguments['accept_differences'])),
@@ -353,6 +364,7 @@ final class Tools
             'fetch_local' => 'Fetched from GitHub',
             'pull_local' => 'Pulled from GitHub',
             'confirm_sql_done' => 'Marked the SQL step done',
+            'set_run_sql' => 'Set the SQL of run ' . (string) ($arguments['run_id'] ?? '?') . self::sqlLabel($arguments),
             'retry_run' => 'Retried run ' . (string) ($arguments['run_id'] ?? '?'),
             'prepare_rollback' => 'Prepared a rollback of run ' . (string) ($arguments['run_id'] ?? '?'),
             'record_version' => 'Recorded the version from run ' . (string) ($arguments['compare_run_id'] ?? '?'),
@@ -564,6 +576,11 @@ final class Tools
         if (!in_array($run['type'], ['deploy', 'sync', 'rollback'], true)) {
             throw new \RuntimeException('Only deploys, matches and rollbacks can be approved.');
         }
+        // Permission "Run SQL with deploys": a run with SQL is approved here only with it on.
+        $sql = array_merge($run['sql']['before'] ?? [], $run['sql']['after'] ?? []);
+        if ($sql !== [] && !Ai::can('run_sql')) {
+            throw new \RuntimeException("Run {$run['id']} runs SQL on the database, and \"Run SQL with deploys\" is off in Settings → AI permissions, so the user approves it on its review page (index.php?r=run&id={$run['id']}), where the SQL is shown.");
+        }
         $who = Settings::get('deployer_name') ?: 'the user';
         if (!empty($run['production'])) {
             if (Ai::$remote !== null) {
@@ -577,7 +594,10 @@ final class Tools
             if (!is_array($mine)) {
                 throw new \RuntimeException("{$run['site_name']} is a production site: the user approves it on the card the chat shows, by typing the site key. Never type or ask for the key in words.");
             }
-            $error = DeployRun::approve($run, ['confirm' => (string) ($mine['key'] ?? ''), 'ack_warnings' => !empty($mine['ack']) ? '1' : '', 'approve_deletes' => '']);
+            if ($sql !== [] && empty($mine['sql'])) {
+                throw new \RuntimeException('The user did not tick the SQL on the approval card.');
+            }
+            $error = DeployRun::approve($run, ['confirm' => (string) ($mine['key'] ?? ''), 'ack_warnings' => !empty($mine['ack']) ? '1' : '', 'approve_deletes' => '', 'ack_sql' => !empty($mine['sql']) ? '1' : '']);
             if ($error !== null) {
                 throw new \RuntimeException($error);
             }
@@ -610,7 +630,11 @@ final class Tools
             $list = array_map(static fn (array $f): string => $f['path'] . ' (' . RunView::serverBadge($f)[0] . ')', array_slice($warnings, 0, 15));
             throw new \RuntimeException(count($warnings) . ' warning(s) to show the user first: ' . implode(', ', $list) . '. Approve with warnings_checked only if they still want it.');
         }
-        $error = DeployRun::approve($run, ['ack_warnings' => $warnings !== [] ? '1' : '', 'approve_deletes' => ($arguments['delete_files'] ?? true) ? '1' : '']);
+        $risky = self::riskySql($run);
+        if ($risky !== [] && empty($arguments['sql_checked'])) {
+            throw new \RuntimeException(count($risky) . ' risky SQL statement(s) to show the user first: ' . implode('; ', $risky) . '. Approve with sql_checked only if they still want it.');
+        }
+        $error = DeployRun::approve($run, ['ack_warnings' => $warnings !== [] ? '1' : '', 'approve_deletes' => ($arguments['delete_files'] ?? true) ? '1' : '', 'ack_sql' => !empty($arguments['sql_checked']) ? '1' : '']);
         if ($error !== null) {
             throw new \RuntimeException($error);
         }
@@ -618,9 +642,83 @@ final class Tools
         RunStore::save($run);
         Worker::ensure($run);
         return [
-            ['run_id' => $run['id'], 'status' => 'Approved: uploading in the background.', 'next' => 'Use wait_for_run with this run_id, then tell the user how it went.'],
+            ['run_id' => $run['id'], 'status' => 'Approved: ' . ($sql !== [] ? 'running its SQL and ' : '') . 'uploading in the background.', 'next' => 'Use wait_for_run with this run_id, then tell the user how it went.'],
             'index.php?r=run&id=' . urlencode($run['id']),
         ];
+    }
+
+    /**
+     * Permission "Run SQL with deploys": sets a run's SQL boxes, as on its review page.
+     *
+     * @return array{0: array, 1: string}
+     */
+    private static function setRunSql(string $id, array $arguments): array
+    {
+        $run = self::loadRun($id);
+        if (!in_array($run['type'], ['deploy', 'sync'], true)) {
+            throw new \RuntimeException('Only deploys and matches carry SQL.');
+        }
+        $text = [
+            'before' => array_key_exists('before', $arguments) ? (string) $arguments['before'] : (string) ($run['sql']['before_text'] ?? ''),
+            'after' => array_key_exists('after', $arguments) ? (string) $arguments['after'] : (string) ($run['sql']['after_text'] ?? ''),
+        ];
+        foreach ((array) ($arguments['files'] ?? []) as $file) {
+            $path = (string) (is_array($file) ? ($file['path'] ?? '') : $file);
+            $when = is_array($file) && ($file['when'] ?? '') === 'after' ? 'after' : 'before';
+            $text[$when] = DeployRun::withSqlFile($text[$when], $path, DeployRun::sqlFile($run, $path));
+        }
+        $error = DeployRun::saveSql($run, $text['before'], $text['after']);
+        if ($error !== null) {
+            throw new \RuntimeException($error);
+        }
+        Runner::log($run, 'info', self::byAssistant('SQL set (' . count($run['sql']['before']) . ' statement(s) before the upload, ' . count($run['sql']['after']) . ' after)'));
+        RunStore::save($run);
+        return [
+            self::sqlSummary($run) + ['next' => 'Nothing ran. Show the user every statement above and say which are risky. When they say yes: approve_run (with sql_checked if any is risky), or they approve on the run\'s page.'],
+            'index.php?r=run&id=' . urlencode($run['id']) . '#sql',
+        ];
+    }
+
+    /** A run's SQL for the model: the statements, where it got to, and the risky ones. */
+    private static function sqlSummary(array $run): array
+    {
+        $site = Sites::get($run['site']);
+        $short = static fn (string $s): string => mb_strlen($s) > 600 ? mb_substr($s, 0, 600) . '…' : $s;
+        return [
+            'database' => $site !== null && Database::reachable($site) ? $site['db_name'] . ' (' . (Database::method($site) === 'helper' ? 'helper file' : 'direct connection') . ')'
+                : 'not set up: the user sets the database on the site\'s page (index.php?r=site-edit&key=' . urlencode($run['site']) . ') first',
+            'before_upload' => array_map($short, array_slice($run['sql']['before'] ?? [], 0, 40)),
+            'after_upload' => array_map($short, array_slice($run['sql']['after'] ?? [], 0, 40)),
+            'statements_done' => $run['sql_done'] ?? ['before' => 0, 'after' => 0],
+            'risky' => self::riskySql($run),
+            'sql_files_in_run' => array_values(array_filter(array_column(array_filter($run['files'], static fn (array $f): bool => $f['action'] !== 'delete'), 'path'), static fn (string $p): bool => str_ends_with(strtolower($p), '.sql'))),
+        ];
+    }
+
+    /** @return list<string> "why: statement" for each risky statement */
+    private static function riskySql(array $run): array
+    {
+        $found = [];
+        foreach (['before', 'after'] as $when) {
+            foreach (Database::risky($run['sql'][$when] ?? []) as $i => $why) {
+                $found[] = "$why ($when the upload): " . mb_strimwidth((string) preg_replace('/\s+/', ' ', $run['sql'][$when][$i]), 0, 200, '…');
+            }
+        }
+        return $found;
+    }
+
+    private static function sqlLabel(array $arguments): string
+    {
+        $parts = [];
+        foreach (['before', 'after'] as $when) {
+            if (isset($arguments[$when]) && trim((string) $arguments[$when]) !== '') {
+                $parts[] = count(Database::split((string) $arguments[$when])) . " statement(s) $when the upload";
+            }
+        }
+        foreach ((array) ($arguments['files'] ?? []) as $file) {
+            $parts[] = basename((string) (is_array($file) ? ($file['path'] ?? '') : $file));
+        }
+        return $parts !== [] ? ': ' . implode(', ', $parts) : '';
     }
 
     /** "… at the request of Dhruvil." for run logs. */
@@ -722,8 +820,9 @@ final class Tools
     /** A site's settings for the model: everything but the password. */
     private static function siteSettings(array $site): array
     {
-        return ['gets_code_from' => Sites::sourceLabel($site), 'has_password' => $site['password'] !== '']
-            + array_diff_key($site, ['password' => true, 'source' => true]);
+        return ['gets_code_from' => Sites::sourceLabel($site), 'has_password' => $site['password'] !== '', 'has_database_password' => ($site['db_password'] ?? '') !== '',
+            'database_reachable_for_sql' => Database::reachable($site)]
+            + array_diff_key($site, ['password' => true, 'db_password' => true, 'source' => true]);
     }
 
     /**
@@ -792,6 +891,11 @@ final class Tools
             && (($input['type'] ?? 'ssh') !== 'ssh' || strtolower(trim((string) $input['ssh_host'])) !== strtolower((string) $existing['ssh_host'])
                 || (int) $input['ssh_port'] !== (int) $existing['ssh_port'] || trim((string) $input['ssh_user']) !== (string) $existing['ssh_user'])) {
             throw new \RuntimeException("{$existing['name']} has a saved database password, so its SSH server and login are changed only on the site's page (index.php?r=site-edit&key={$existing['key']}).");
+        }
+        // With the helper file, the database login goes to the site address: the same rule.
+        if ($existing !== null && ($existing['db_password'] ?? '') !== '' && Database::method($existing) === 'helper'
+            && strtolower(rtrim(trim((string) $input['url']), '/')) !== strtolower(rtrim(trim((string) $existing['url']), '/'))) {
+            throw new \RuntimeException("{$existing['name']} sends its saved database login to its site address (helper file), so the address is changed only on the site's page (index.php?r=site-edit&key={$existing['key']}).");
         }
         // The saved password stays when a site is edited, so a change to where it is sent
         // (or how safely) could hand it to another server. Only the user does that, on the page.
@@ -1153,6 +1257,9 @@ final class Tools
                 'verified' => !empty($f['verified']),
             ], static fn ($v): bool => $v !== null), array_slice($run['files'], 0, 150));
             $data['protected_and_skipped'] = count($run['skipped']);
+        }
+        if (in_array($run['type'], ['deploy', 'sync'], true) && Settings::on('feature_run_sql')) {
+            $data['sql'] = self::sqlSummary($run);
         }
         $data['log_end'] = array_map(static fn (array $line): string => implode(' ', $line), array_slice($run['log'], -15));
         return [$data, 'index.php?r=run&id=' . urlencode($id)];

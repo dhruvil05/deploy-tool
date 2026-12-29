@@ -44,6 +44,10 @@ final class Sites
         'db_password' => '',
         'db_host' => 'localhost',
         'db_dump' => 'mysqldump',
+        // Speed-up "Run SQL with a deploy": how the tool reaches the database (Database::METHODS).
+        'db_method' => 'server',
+        'db_port' => 3306,
+        'db_tls' => true,
     ];
 
     /** Site fields kept encrypted on disk. */
@@ -441,7 +445,21 @@ final class Sites
             'db_password' => (string) ($input['db_password'] ?? ''),
             'db_host' => trim((string) ($input['db_host'] ?? '')) ?: 'localhost',
             'db_dump' => trim((string) ($input['db_dump'] ?? '')) ?: 'mysqldump',
+            'db_method' => isset(Database::METHODS[$input['db_method'] ?? '']) ? $input['db_method'] : 'server',
+            'db_port' => (int) ($input['db_port'] ?? 3306),
+            'db_tls' => !empty($input['db_tls']),
         ];
+        // A form or chat that doesn't show the database fields (its speed-ups off) keeps them as they were.
+        if (!array_key_exists('db_name', $input) && $existing !== null) {
+            foreach (['db_name', 'db_user', 'db_password', 'db_host', 'db_dump'] as $field) {
+                $site[$field] = $existing[$field] ?? self::BLANK[$field];
+            }
+        }
+        if (!array_key_exists('db_method', $input) && $existing !== null) {
+            foreach (['db_method', 'db_port', 'db_tls'] as $field) {
+                $site[$field] = $existing[$field] ?? self::BLANK[$field];
+            }
+        }
         if ($site['password'] === '' && $existing !== null) {
             $site['password'] = $existing['password'];
         }
@@ -464,6 +482,15 @@ final class Sites
         }
         if (!preg_match('/^[\w.:-]{1,253}$/', $site['db_host'])) {
             $errors['db_host'] = 'Enter the database host, usually localhost.';
+        }
+        if ($site['db_port'] < 1 || $site['db_port'] > 65535) {
+            $errors['db_port'] = 'Enter a port between 1 and 65535 (MySQL: usually 3306).';
+        }
+        if ($site['db_name'] !== '' && $site['db_method'] === 'server' && $site['type'] === 'ftp') {
+            $errors['db_method'] = 'FTP sites can\'t run programs on the server: choose a direct connection or the helper file.';
+        }
+        if ($site['db_name'] !== '' && $site['db_method'] === 'helper' && $site['url'] === '') {
+            $errors['db_method'] = 'The helper file needs the site address (below), pointing at the folder the files go to.';
         }
         // The dump command is typed by the user only; it may hold a path with spaces and quotes, but nothing that chains commands.
         if (preg_match('/[;&|<>`$\r\n]/', $site['db_dump'])) {

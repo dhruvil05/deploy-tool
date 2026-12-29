@@ -91,7 +91,7 @@ final class AssistantController
         $typed = [];
         foreach ((array) ($_POST['approve'] ?? []) as $id => $fields) {
             if (is_string($id) && is_array($fields)) {
-                $typed[$id] = ['key' => (string) ($fields['key'] ?? ''), 'ack' => !empty($fields['ack'])];
+                $typed[$id] = ['key' => (string) ($fields['key'] ?? ''), 'ack' => !empty($fields['ack']), 'sql' => !empty($fields['sql'])];
             }
         }
         if ($allow && ($chat = ChatStore::load((string) ($_POST['chat'] ?? ''))) !== null) {

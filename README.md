@@ -279,6 +279,28 @@ local's fields.
   mysqldump as an option file on its input (SSH) or a private temporary file (folder sites),
   never on the command line. If the dump fails, the run stops before anything changes. Restoring
   is up to you (import the file with your database tool).
+- **Run SQL with a deploy:** on any site's page (FTP too), set the database and **how the tool
+  reaches it**:
+  - **Direct connection:** this computer connects to MySQL (port 3306 by default, TLS unless you
+    untick it). The host must allow remote MySQL from your address (cPanel → Remote MySQL).
+  - **Helper file:** for hosts that only allow MySQL from the server. For each job a small PHP
+    file with a random name goes up, works once with a one-time code, and deletes itself (it
+    also stops working after 15 minutes). The login is sent in that request over HTTPS (plain
+    http only to this computer) and is never written on the server. The host is as the server
+    sees it, usually `localhost`. Needs the site address, pointing at the folder the files go to.
+
+  **Test database** on the site's page checks the saved settings. The database is then backed up
+  before every review (tables with rows, views, triggers; not stored procedures), and the review
+  has two SQL boxes, **before the upload** and **after the upload**, where you type SQL or add a
+  `.sql` file from the deploy. Statements are split like the `mysql` program reads a file
+  (`DELIMITER` works), risky ones (`DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`, dropped
+  columns) need a tick, and each one is logged. A failed "before" statement stops the deploy
+  before any file changes; Retry carries on from the statement that failed, never repeating one
+  that ran. MySQL can't undo what already ran: use the backup. A run with SQL finishes without
+  the SQL step. The AI assistant can add SQL to a run (`set_run_sql`) and approve it only with
+  its own permission **Run SQL with deploys** (off by default): it lists every statement and the
+  risky ones first, and on production you tick the SQL yourself on the card where you type the
+  site key. Its `site_settings` never shows the database password.
 - **Locals from a Git address:** when adding or editing a local, pick **Git address** and paste
   e.g. `https://github.com/you/project.git` (plus a read-only access token for a private
   repository, stored encrypted and sent as a header, never in the address) or a `git@…` address

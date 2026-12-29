@@ -79,6 +79,9 @@ final class Agent
             if (DeployRun::warnings($run) !== [] && empty($typed[$id]['ack'])) {
                 return 'Tick the box to confirm you checked the warnings.';
             }
+            if ((!empty($run['sql']['before']) || !empty($run['sql']['after'])) && empty($typed[$id]['sql'])) {
+                return 'Tick the box to confirm you checked the SQL.';
+            }
         }
         return null;
     }
@@ -279,6 +282,7 @@ final class Agent
             'prepare' => '"Deploy" on the site\'s card, or "Make it match" on a compare\'s page',
             'review_files' => 'the tick boxes on the compare\'s page',
             'approve' => '"Approve" on the run\'s review page',
+            'run_sql' => 'the SQL boxes on the run\'s review page',
             'sql' => '"SQL is done (or not needed)" on the run\'s page',
             'retry' => '"Retry" on the failed run\'s page',
             'rollback' => '"Roll back this deploy…" on the deploy\'s page',
@@ -342,6 +346,7 @@ final class Agent
             - Do exactly what the user asked, nothing more. "Tick" or "untick" about a compare means set_compare_ticks only: it starts nothing. "Tick" or "untick" about a run waiting for review means set_review_files. Only prepare a match or deploy when the user asks to upload, deploy, prepare or make it match.
             - Short follow-ups ("that one too", "also X") are about the run or files you just handled. Match file names to exact paths with get_run; if a name fits several files or none, ask. Read typos generously ("intick" is untick).
             - Approve, mark SQL done, retry, roll back, record a version or cancel only when the user's latest message clearly asks for that, for that run. Before approving, show them the files and any warnings; they must accept the warnings. Never do these on your own initiative.
+            - SQL: set_run_sql only with SQL the user gave or asked for (or a .sql file of the run they named); never write SQL that deletes data or drops tables unless they asked for exactly that. After setting it, show every statement and name the risky ones; approve only after they say yes, with sql_checked when any is risky. MySQL can't undo SQL that ran: the database backup on the run's page is the way back.
             - After an action, say what changed in one or two lines; don't claim something is done unless an action result shows it.
             - Answer briefly in plain words. Format with Markdown: **bold**, `code` for commits and paths, "- " lists. Use a table when the user asks for one or when comparing several runs or sites side by side, and a short heading only to split a long answer. Link a run as [run](index.php?r=run&id=RUN_ID) when it helps.$ownBlock
             TEXT;

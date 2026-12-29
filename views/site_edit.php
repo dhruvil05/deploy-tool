@@ -228,54 +228,87 @@ $types = [
             </div>
         </section>
 
-        <?php // Speed-ups "Commands after a deploy" and "Database backup": SSH and folder sites only. ?>
-        <?php $postCommands = \DeployTool\Settings::on('feature_post_commands'); $dbBackup = \DeployTool\Settings::on('feature_db_backup'); ?>
-        <?php if ($postCommands || $dbBackup): ?>
+        <?php // Speed-ups "Commands after a deploy" (SSH and folder sites), "Database backup" and "Run SQL with a deploy". ?>
+        <?php $postCommands = \DeployTool\Settings::on('feature_post_commands'); $dbBackup = \DeployTool\Settings::on('feature_db_backup'); $runSql = \DeployTool\Settings::on('feature_run_sql'); ?>
+        <?php if ($postCommands): ?>
             <section class="card settings-card js-type-group" data-type="ssh folder" <?= in_array($type, ['ssh', 'folder'], true) ? '' : 'hidden' ?>>
-                <h2>After and before a deploy</h2>
-                <?php if ($postCommands): ?>
-                    <div class="field<?= $hasError('post_commands') ?>">
-                        <label for="post_commands">Commands after a deploy <span class="optional">optional</span></label>
-                        <textarea id="post_commands" name="post_commands" rows="3" class="mono-input" placeholder="composer install --no-dev --optimize-autoloader&#10;php artisan migrate --force"><?= e($site['post_commands']) ?></textarea>
-                        <p class="help">One per line, run in the site's folder after the files are uploaded (SSH: on the server; folder: on this computer). Shown at every review; a failed one stops the run. Only you set these here: the AI assistant can't.</p>
-                        <?= $error('post_commands') ?>
+                <h2>After a deploy</h2>
+                <div class="field<?= $hasError('post_commands') ?>">
+                    <label for="post_commands">Commands after a deploy <span class="optional">optional</span></label>
+                    <textarea id="post_commands" name="post_commands" rows="3" class="mono-input" placeholder="composer install --no-dev --optimize-autoloader&#10;php artisan migrate --force"><?= e($site['post_commands']) ?></textarea>
+                    <p class="help">One per line, run in the site's folder after the files are uploaded (SSH: on the server; folder: on this computer). Shown at every review; a failed one stops the run. Only you set these here: the AI assistant can't.</p>
+                    <?= $error('post_commands') ?>
+                </div>
+            </section>
+        <?php endif ?>
+        <?php if ($dbBackup || $runSql): ?>
+            <?php $dbSaved = ($site['db_password'] ?? '') !== ''; $method = \DeployTool\Database::method($site); ?>
+            <section class="card settings-card<?= $runSql ? '' : ' js-type-group' ?>" <?= $runSql ? '' : 'data-type="ssh folder" ' . (in_array($type, ['ssh', 'folder'], true) ? '' : 'hidden') ?>>
+                <h2>Database <span class="optional">optional</span></h2>
+                <p class="help"><?= $runSql
+                    ? 'With a database name, every deploy and match first backs it up, and the review lets you add SQL to run before or after the upload.'
+                    : 'With a database name, every deploy and match first saves a mysqldump of it next to the file backup. The login goes to mysqldump privately, never on the command line.' ?></p>
+                <?php if ($runSql): ?>
+                    <div class="field<?= $hasError('db_method') ?>">
+                        <label for="db_method">How the tool reaches it</label>
+                        <select id="db_method" name="db_method">
+                            <?php foreach (\DeployTool\Database::METHODS as $value => $label): ?>
+                                <option value="<?= e($value) ?>"<?= $method === $value ? ' selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                        <p class="help"><strong>Direct:</strong> this computer connects to MySQL; the host must allow remote MySQL from your address (cPanel → Remote MySQL), and the host is the server's name or IP.
+                            <strong>Helper file:</strong> for hosts that only allow MySQL from the server. A small PHP file goes up for each job, needs a one-time code, and deletes itself; the login is sent to it over HTTPS and never saved on the server. The host is as the server sees it, usually <code>localhost</code>. Needs the site address.</p>
+                        <?= $error('db_method') ?>
                     </div>
                 <?php endif ?>
-                <?php if ($dbBackup): ?>
-                    <?php $dbSaved = ($site['db_password'] ?? '') !== ''; ?>
-                    <p class="field-label">Database backup <span class="optional">optional</span></p>
-                    <p class="help">With a database name, every deploy and match first saves a mysqldump of it next to the file backup. The login goes to mysqldump privately, never on the command line.</p>
+                <div class="field-row">
+                    <div class="field<?= $hasError('db_name') ?>">
+                        <label for="db_name">Database name</label>
+                        <input type="text" id="db_name" name="db_name" value="<?= e($site['db_name']) ?>" autocomplete="off">
+                        <?= $error('db_name') ?>
+                    </div>
+                    <div class="field<?= $hasError('db_user') ?>">
+                        <label for="db_user">User</label>
+                        <input type="text" id="db_user" name="db_user" value="<?= e($site['db_user']) ?>" autocomplete="off">
+                        <?= $error('db_user') ?>
+                    </div>
+                </div>
+                <div class="field-row">
+                    <div class="field<?= $hasError('db_password') ?>">
+                        <label for="db_password">Password</label>
+                        <input type="password" id="db_password" name="db_password" value="" autocomplete="new-password" placeholder="<?= $dbSaved ? 'Saved. Blank keeps it.' : '' ?>">
+                        <?php if ($dbSaved): ?><label class="checkbox"><input type="checkbox" name="db_password_remove" value="1"> <span>Remove the saved password</span></label><?php endif ?>
+                        <?= $error('db_password') ?>
+                    </div>
+                    <div class="field<?= $hasError('db_host') ?>">
+                        <label for="db_host">Host</label>
+                        <input type="text" id="db_host" name="db_host" value="<?= e($site['db_host']) ?>">
+                        <?= $error('db_host') ?>
+                    </div>
+                </div>
+                <?php if ($runSql): ?>
                     <div class="field-row">
-                        <div class="field<?= $hasError('db_name') ?>">
-                            <label for="db_name">Database name</label>
-                            <input type="text" id="db_name" name="db_name" value="<?= e($site['db_name']) ?>" autocomplete="off">
-                            <?= $error('db_name') ?>
+                        <div class="field<?= $hasError('db_port') ?>">
+                            <label for="db_port">Port</label>
+                            <input type="number" id="db_port" name="db_port" value="<?= e((string) ($site['db_port'] ?? 3306)) ?>" min="1" max="65535">
+                            <?= $error('db_port') ?>
                         </div>
-                        <div class="field<?= $hasError('db_user') ?>">
-                            <label for="db_user">User</label>
-                            <input type="text" id="db_user" name="db_user" value="<?= e($site['db_user']) ?>" autocomplete="off">
-                            <?= $error('db_user') ?>
-                        </div>
-                    </div>
-                    <div class="field-row">
-                        <div class="field<?= $hasError('db_password') ?>">
-                            <label for="db_password">Password</label>
-                            <input type="password" id="db_password" name="db_password" value="" autocomplete="new-password" placeholder="<?= $dbSaved ? 'Saved. Blank keeps it.' : '' ?>">
-                            <?php if ($dbSaved): ?><label class="checkbox"><input type="checkbox" name="db_password_remove" value="1"> <span>Remove the saved password</span></label><?php endif ?>
-                            <?= $error('db_password') ?>
-                        </div>
-                        <div class="field<?= $hasError('db_host') ?>">
-                            <label for="db_host">Host</label>
-                            <input type="text" id="db_host" name="db_host" value="<?= e($site['db_host']) ?>">
-                            <?= $error('db_host') ?>
+                        <div class="field">
+                            <p class="field-label">Encryption</p>
+                            <label class="checkbox"><input type="checkbox" name="db_tls" value="1"<?= ($site['db_tls'] ?? true) ? ' checked' : '' ?>> <span>Use TLS for a direct connection</span></label>
+                            <p class="help">Untick only if the host's MySQL has no TLS; the login and SQL then travel unencrypted.</p>
                         </div>
                     </div>
-                    <div class="field<?= $hasError('db_dump') ?>">
-                        <label for="db_dump">mysqldump program</label>
-                        <input type="text" id="db_dump" name="db_dump" value="<?= e($site['db_dump']) ?>" class="mono-input">
-                        <p class="help">Usually just <code>mysqldump</code>. For a folder site on Laragon, the full path, e.g. <code>C:\laragon\bin\mysql\mysql-8.0\bin\mysqldump.exe</code>.</p>
-                        <?= $error('db_dump') ?>
-                    </div>
+                <?php endif ?>
+                <div class="field<?= $hasError('db_dump') ?>">
+                    <label for="db_dump">mysqldump program</label>
+                    <input type="text" id="db_dump" name="db_dump" value="<?= e($site['db_dump']) ?>" class="mono-input">
+                    <p class="help"><?= $runSql ? 'Only for "mysqldump on the server". ' : '' ?>Usually just <code>mysqldump</code>. For a folder site on Laragon, the full path, e.g. <code>C:\laragon\bin\mysql\mysql-8.0\bin\mysqldump.exe</code>.</p>
+                    <?= $error('db_dump') ?>
+                </div>
+                <?php if ($runSql && $originalKey !== null): ?>
+                    <p><button type="button" class="small js-db-test" data-site="<?= e($originalKey) ?>">Test database</button>
+                        <span class="meta js-db-test-result">Tests the saved settings: save your changes first.</span></p>
                 <?php endif ?>
             </section>
         <?php endif ?>

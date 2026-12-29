@@ -33,6 +33,18 @@ $buttonLabel = match (true) {
     default => 'Upload ' . count($uploads) . ' file(s)' . ($deletes && \DeployTool\DeployRun::mayDelete($run['production']) ? ' and handle ' . count($deletes) . ' delete(s)' : ''),
 };
 $prodKeeps = $run['production'] && !\DeployTool\DeployRun::mayDelete(true); // production that never deletes
+// Speed-up "Run SQL with a deploy": SQL boxes in the approve form, when the tool reaches the site's database.
+$sqlOn = !$isRollback && \DeployTool\Settings::on('feature_run_sql');
+$sqlSite = $sqlOn ? \DeployTool\Sites::get($run['site']) : null;
+$sqlReady = $sqlSite !== null && \DeployTool\Database::reachable($sqlSite);
+$sqlCounts = [count($run['sql']['before'] ?? []), count($run['sql']['after'] ?? [])];
+$sqlFiles = array_values(array_filter(array_column($uploads, 'path'), static fn (string $p): bool => str_ends_with(strtolower($p), '.sql')));
+$riskySql = [];
+foreach (['before' => 'before the upload', 'after' => 'after the upload'] as $when => $label) {
+    foreach (\DeployTool\Database::risky($run['sql'][$when] ?? []) as $i => $why) {
+        $riskySql[] = [$label, $run['sql'][$when][$i], $why];
+    }
+}
 ?>
 <section class="section">
     <h2>Review</h2>
@@ -91,7 +103,7 @@ $prodKeeps = $run['production'] && !\DeployTool\DeployRun::mayDelete(true); // p
     <?php if ($databaseChanges): ?>
         <div class="notice notice-warning sql-files">
             <strong>Database changes in this deploy: <?= count($databaseChanges) ?> file<?= count($databaseChanges) === 1 ? '' : 's' ?>.</strong>
-            After the upload the deploy waits at the SQL step; have the SQL ready.
+            <?= $sqlReady ? 'Add the SQL below to run it with the deploy, or run it yourself at the SQL step after the upload.' : 'After the upload the deploy waits at the SQL step; have the SQL ready.' ?>
             <ul><?php foreach (array_slice($databaseChanges, 0, 12, true) as $path => $why): ?><li><code><?= e($path) ?></code> · <?= e($why) ?> · <a href="<?= e($diffUrl($path)) ?>" target="_blank" rel="noopener">Changes</a></li><?php endforeach ?></ul>
         </div>
     <?php endif ?>
@@ -153,6 +165,49 @@ $prodKeeps = $run['production'] && !\DeployTool\DeployRun::mayDelete(true); // p
     <form method="post" action="index.php?r=run-approve" class="card approve">
         <input type="hidden" name="_csrf" value="<?= e(Http::csrfToken()) ?>">
         <input type="hidden" name="id" value="<?= e($run['id']) ?>">
+
+        <?php if ($sqlReady): ?>
+            <div class="sql-box" id="sql">
+                <h3>SQL <span class="optional">optional</span></h3>
+                <p class="help">Runs on database <code><?= e($sqlSite['db_name']) ?></code> (<?= \DeployTool\Database::method($sqlSite) === 'helper' ? 'through the helper file' : 'direct connection' ?>), one statement at a time<?= !empty($run['db_backup']) ? ', after the database backup above' : '' ?>. Each one is logged. A failed one stops the run, and Retry carries on from it.</p>
+                <div class="field-row">
+                    <div class="field">
+                        <label for="sql_before">Before the upload</label>
+                        <textarea id="sql_before" name="sql_before" rows="5" class="mono-input" placeholder="ALTER TABLE tblclients ADD COLUMN notes TEXT NULL;"><?= e($run['sql']['before_text'] ?? '') ?></textarea>
+                        <p class="help">If it fails, no file is changed. For new tables and columns the old code doesn't mind.</p>
+                    </div>
+                    <div class="field">
+                        <label for="sql_after">After the upload</label>
+                        <textarea id="sql_after" name="sql_after" rows="5" class="mono-input" placeholder="ALTER TABLE tblclients DROP COLUMN old_notes;"><?= e($run['sql']['after_text'] ?? '') ?></textarea>
+                        <p class="help">For what the old code still needs, such as dropping or renaming its columns.</p>
+                    </div>
+                </div>
+                <?php if ($sqlFiles): ?>
+                    <p class="sql-add">
+                        <label for="add_file">Add a .sql file from this deploy</label>
+                        <select id="add_file" name="add_file"><?php foreach ($sqlFiles as $path): ?><option value="<?= e($path) ?>"><?= e($path) ?></option><?php endforeach ?></select>
+                        <button type="submit" class="small" formaction="index.php?r=run-sql-save" formnovalidate name="add_to" value="before">To before</button>
+                        <button type="submit" class="small" formaction="index.php?r=run-sql-save" formnovalidate name="add_to" value="after">To after</button>
+                    </p>
+                <?php endif ?>
+                <p>
+                    <button type="submit" class="small" formaction="index.php?r=run-sql-save" formnovalidate>Check SQL</button>
+                    <?php if ($sqlCounts[0] + $sqlCounts[1] > 0): ?>
+                        <span class="meta"><?= $sqlCounts[0] ?> statement(s) before the upload, <?= $sqlCounts[1] ?> after.</span>
+                    <?php endif ?>
+                </p>
+                <?php if ($riskySql): ?>
+                    <div class="notice notice-warning">
+                        <strong>Look at <?= count($riskySql) === 1 ? 'this statement' : 'these ' . count($riskySql) . ' statements' ?> before approving:</strong>
+                        <ul><?php foreach (array_slice($riskySql, 0, 10) as [$label, $statement, $why]): ?><li><?= e($why) ?>, <?= e($label) ?>: <code><?= e(mb_strimwidth((string) preg_replace('/\s+/', ' ', $statement), 0, 160, '…')) ?></code></li><?php endforeach ?></ul>
+                    </div>
+                    <label class="checkbox"><input type="checkbox" name="ack_sql" value="1" required>
+                        <span>I checked the risky SQL. Run it anyway.</span></label>
+                <?php endif ?>
+            </div>
+        <?php elseif ($sqlOn && $databaseChanges && $sqlSite !== null): ?>
+            <p class="meta">To run this deploy's SQL from the tool, set the database on <a href="index.php?r=site-edit&amp;key=<?= e(urlencode($run['site'])) ?>">the site's page</a> (a direct connection or the helper file).</p>
+        <?php endif ?>
 
         <?php if ($warnings): ?>
             <label class="checkbox"><input type="checkbox" name="ack_warnings" value="1" required>

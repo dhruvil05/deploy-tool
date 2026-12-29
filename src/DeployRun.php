@@ -8,8 +8,9 @@ namespace DeployTool;
  * A deploy ('deploy': server's commit → new commit, by git diff) or a match
  * ('sync': upload the files a compare found different). Steps:
  *
- *   checks → lint → download (backups) → review (waits for you)
- *   → upload → delete → verify → record → site_check → sql (waits for you) → done
+ *   checks → lint → download (backups) → review (waits for you) → [SQL before]
+ *   → upload → delete → verify → record → [commands] → [SQL after] → site_check
+ *   → sql (waits for you, unless the run had its own SQL) → done
  *
  * Nothing on the server changes before you approve the review.
  */
@@ -21,11 +22,13 @@ final class DeployRun
         'download' => 'Back up server files',
         'db_backup' => 'Back up the database',
         'review' => 'Your review',
+        'sql_before' => 'SQL before the upload',
         'upload' => 'Upload',
         'delete' => 'Delete removed files',
         'verify' => 'Verify uploads',
         'record' => 'Record version',
         'commands' => 'Commands after deploy',
+        'sql_after' => 'SQL after the upload',
         'site_check' => 'Site check',
         'sql' => 'SQL',
     ];
@@ -71,8 +74,14 @@ final class DeployRun
         $run['commands'] = $runsCommands && Settings::on('feature_post_commands') && trim((string) ($site['post_commands'] ?? '')) !== ''
             ? explode("\n", trim((string) $site['post_commands'])) : [];
         $run['commands_done'] = 0;
-        $run['db_backup'] = $runsCommands && Settings::on('feature_db_backup') && trim((string) ($site['db_name'] ?? '')) !== ''
-            ? ['name' => $site['db_name'], 'size' => null, 'error' => null] : null;
+        // Speed-up "Run SQL with a deploy": the tool reaches the database itself (direct or helper
+        // file), for any site; otherwise SSH and folder sites run mysqldump there, as before.
+        $viaTool = Database::reachable($site);
+        $onServer = $runsCommands && (!Settings::on('feature_run_sql') || Database::method($site) === 'server');
+        $run['db_backup'] = ($viaTool || $onServer) && Settings::on('feature_db_backup') && trim((string) ($site['db_name'] ?? '')) !== ''
+            ? ['name' => $site['db_name'], 'size' => null, 'error' => null, 'via' => $viaTool ? Database::method($site) : 'server'] : null;
+        $run['sql'] = ['before' => [], 'after' => [], 'before_text' => '', 'after_text' => ''];
+        $run['sql_done'] = ['before' => 0, 'after' => 0];
         RunStore::save($run);
         return $run;
     }
@@ -86,6 +95,15 @@ final class DeployRun
         }
         if (empty($run['commands'])) {
             unset($phases['commands']);
+        }
+        if (empty($run['sql']['before'])) {
+            unset($phases['sql_before']);
+        }
+        if (empty($run['sql']['after'])) {
+            unset($phases['sql_after']);
+        }
+        if (!empty($run['sql']['before']) || !empty($run['sql']['after'])) {
+            unset($phases['sql']); // a run with its own SQL doesn't wait at the SQL step
         }
         if (!empty($run['partial'])) {
             $phases['record'] = 'Remember the sent files'; // a partial match keeps the recorded version
@@ -162,6 +180,8 @@ final class DeployRun
             'db_backup' => self::databaseBackup($run, $context),
             'record' => self::record($run, $context),
             'commands' => self::commands($run, $context),
+            'sql_before' => self::runSql($run, $context, 'before'),
+            'sql_after' => self::runSql($run, $context, 'after'),
             'site_check' => self::siteCheck($run, $context),
         };
     }
@@ -175,14 +195,31 @@ final class DeployRun
     private static function databaseBackup(array &$run, RunContext $context): void
     {
         $site = $context->site;
+        $raw = Backup::databaseFile($run['id']) . '.part';
+        @mkdir(dirname($raw), 0700, true);
+        if (($run['db_backup']['via'] ?? 'server') !== 'server') {
+            try {
+                if (!Database::reachable($site)) {
+                    throw new \RuntimeException('The site\'s database is no longer set up for the tool to reach (its page, or the speed-up "Run SQL with a deploy").');
+                }
+                Database::dump($site, $raw);
+                $size = Backup::compressDatabase($raw, $run['id']);
+            } catch (\RuntimeException $e) {
+                @unlink($raw);
+                $message = 'The database backup failed: ' . $e->getMessage() . ' Nothing was changed on the server. Fix the database settings on the site\'s page, or switch the backup off in Settings → Speed-ups.';
+                $run['db_backup']['error'] = $message;
+                self::fail($run, $message);
+                return;
+            }
+            self::backedUp($run, $size);
+            return;
+        }
         $runner = $context->transport();
         if (!$runner instanceof CommandRunner) {
             throw new \RuntimeException('This site can no longer run a database backup.');
         }
         $options = "[client]\nuser=" . self::optionValue((string) $site['db_user']) . "\npassword=" . self::optionValue((string) $site['db_password'])
             . "\nhost=" . self::optionValue((string) $site['db_host']) . "\n";
-        $raw = Backup::databaseFile($run['id']) . '.part';
-        @mkdir(dirname($raw), 0700, true);
         $optionFile = null;
         try {
             if ($runner instanceof SshTransport) {
@@ -211,8 +248,13 @@ final class DeployRun
                 @unlink($optionFile);
             }
         }
+        self::backedUp($run, $size);
+    }
+
+    private static function backedUp(array &$run, int $size): void
+    {
         $run['db_backup']['size'] = $size;
-        Runner::log($run, 'info', 'Database ' . $site['db_name'] . ' backed up (' . number_format($size / 1024, 1) . ' KB compressed).');
+        Runner::log($run, 'info', 'Database ' . $run['db_backup']['name'] . ' backed up (' . number_format($size / 1024, 1) . ' KB compressed).');
         $run['status'] = 'review';
         $run['phase'] = 'review';
         $run['reviewed_at'] = time();
@@ -252,7 +294,101 @@ final class DeployRun
             RunStore::save($run); // a retry starts after the commands that already ran
         }
         Runner::log($run, 'info', count($run['commands']) . ' command(s) ran.');
-        $run['phase'] = 'site_check';
+        $run['phase'] = self::afterCommands($run);
+    }
+
+    private static function afterCommands(array $run): string
+    {
+        return !empty($run['sql']['after']) ? 'sql_after' : 'site_check';
+    }
+
+    /**
+     * Speed-up "Run SQL with a deploy": the run's SQL, statement by statement, from where it
+     * got to (so Retry carries on from the statement that failed, never repeating one that ran).
+     */
+    private static function runSql(array &$run, RunContext $context, string $when): void
+    {
+        $statements = $run['sql'][$when];
+        $start = (int) $run['sql_done'][$when];
+        $label = $when === 'before' ? 'SQL before the upload' : 'SQL after the upload';
+        if (!Database::reachable($context->site)) {
+            self::fail($run, "The site's database is no longer set up for the tool to reach, so the $label can't run. Set it on the site's page, then Retry.");
+            return;
+        }
+        if ($start === 0) {
+            Runner::log($run, 'info', "$label: " . count($statements) . ' statement(s).');
+        }
+        $result = Database::run($context->site, $statements, $start);
+        for ($i = $start; $i < $result['done']; $i++) {
+            Runner::log($run, 'info', 'Ran: ' . self::shortSql($statements[$i]));
+        }
+        if ($result['done'] > $start) {
+            $run['touched'] = true; // the database changed: no "Cancel, nothing changed" any more
+        }
+        $run['sql_done'][$when] = $result['done'];
+        RunStore::save($run);
+        if ($result['error'] !== null) {
+            $n = $result['done'];
+            self::fail($run, 'SQL statement ' . ($n + 1) . ' of ' . count($statements) . ' failed: ' . $result['error'] . ' (' . self::shortSql($statements[$n]) . '). '
+                . ($when === 'before' ? 'No files were uploaded. ' : 'The files are deployed. ')
+                . ($n > 0 ? "The $n statement(s) before it stay done: MySQL can't undo them (the database backup is on this page). " : '')
+                . 'Fix it in the database and press Retry to carry on from this statement.');
+            return;
+        }
+        Runner::log($run, 'info', "$label done.");
+        $run['phase'] = $when === 'before' ? 'upload' : 'site_check';
+    }
+
+    /** One line of SQL for the log. */
+    private static function shortSql(string $statement): string
+    {
+        $flat = trim((string) preg_replace('/\s+/', ' ', $statement));
+        return mb_strlen($flat) > 160 ? mb_substr($flat, 0, 160) . '…' : $flat;
+    }
+
+    /** A .sql file of this run's commit, for its SQL boxes (the review page and the assistant). */
+    public static function sqlFile(array $run, string $path): string
+    {
+        $uploads = array_column(array_filter($run['files'], static fn (array $f): bool => $f['action'] !== 'delete'), 'path');
+        $contents = null;
+        if (in_array($path, $uploads, true) && str_ends_with(strtolower($path), '.sql')) {
+            try {
+                $contents = Sources::git(RunStore::source($run))->fileAt((string) $run['to'], $path);
+            } catch (\RuntimeException) {
+                // said below
+            }
+        }
+        return $contents ?? throw new \RuntimeException("$path is not a .sql file this run uploads, or could not be read from commit " . short_sha((string) $run['to']) . '.');
+    }
+
+    /** $text with a .sql file added at the end, marked with where it came from. */
+    public static function withSqlFile(string $text, string $path, string $contents): string
+    {
+        return rtrim($text) . (trim($text) !== '' ? "\n\n" : '') . "-- From $path\n" . $contents;
+    }
+
+    /**
+     * Speed-up "Run SQL with a deploy": the SQL typed at the review (or added from .sql files),
+     * split into statements and kept with the run. Returns an error, or null.
+     */
+    public static function saveSql(array &$run, string $before, string $after): ?string
+    {
+        if ($run['status'] !== 'review' || $run['type'] === 'rollback') {
+            return 'SQL can only be changed while the run waits for your review.';
+        }
+        if (!Settings::on('feature_run_sql')) {
+            return 'Running SQL is switched off (Settings → Speed-ups → Run SQL with a deploy).';
+        }
+        $site = Sites::get($run['site']);
+        if ((trim($before) !== '' || trim($after) !== '') && ($site === null || !Database::reachable($site))) {
+            return "To run SQL from here, set the site's database on its page first (a direct connection or the helper file).";
+        }
+        if (strlen($before) > 2_000_000 || strlen($after) > 2_000_000) {
+            return 'That is more SQL than a deploy should carry (2 MB each). Import it with your database tool instead.';
+        }
+        $run['sql'] = ['before' => Database::split($before), 'after' => Database::split($after), 'before_text' => $before, 'after_text' => $after];
+        $run['sql_done'] = ['before' => 0, 'after' => 0];
+        return null;
     }
 
     /** Files whose server copy needs a second look before approving. */
@@ -274,12 +410,21 @@ final class DeployRun
         if ($run['status'] !== 'review') {
             return 'This run is not waiting for your review.';
         }
+        // The review form sends its SQL boxes with the approval, so nothing typed is lost.
+        if (array_key_exists('sql_before', $input) && ($error = self::saveSql($run, (string) $input['sql_before'], (string) ($input['sql_after'] ?? ''))) !== null) {
+            return $error;
+        }
         if (time() - (int) $run['reviewed_at'] > Settings::reviewMinutes() * 60) {
             return 'This review is more than ' . Settings::reviewMinutes() . ' minutes old, so the backups may be out of date. Cancel it and prepare the deploy again.';
         }
         $warnings = count(self::warnings($run));
         if ($warnings > 0 && empty($input['ack_warnings'])) {
             return "Tick the box to confirm you checked the $warnings warning(s).";
+        }
+        $sql = array_merge($run['sql']['before'] ?? [], $run['sql']['after'] ?? []);
+        $riskySql = count(Database::risky($sql));
+        if ($riskySql > 0 && empty($input['ack_sql'])) {
+            return "Tick the box to confirm you checked the $riskySql risky SQL statement(s).";
         }
         if ($run['production'] && trim((string) ($input['confirm'] ?? '')) !== $run['site']) {
             return "Type {$run['site']} to confirm the deploy to {$run['site_name']}.";
@@ -288,13 +433,16 @@ final class DeployRun
         if ($site === null) {
             return 'This site no longer exists.';
         }
+        if ($sql !== [] && !Database::reachable($site)) {
+            return "This run has SQL, but the site's database is no longer set up for the tool to reach. Set it on the site's page, or empty the SQL boxes.";
+        }
         if (ServerState::readRaw(Sites::transport($site)) !== $run['prev_state_raw']) {
             return "The server's recorded version changed since you prepared this (did someone else deploy?). Cancel it and prepare again.";
         }
 
         $run['delete_approved'] = self::mayDelete($run['production']) && !empty($input['approve_deletes']);
         $run['status'] = 'running';
-        $run['phase'] = 'upload';
+        $run['phase'] = !empty($run['sql']['before']) ? 'sql_before' : 'upload';
         $run['approved_at'] = time();
         Runner::log($run, 'info', 'Approved by ' . Settings::get('deployer_name') . '.');
         return null;
@@ -649,20 +797,28 @@ final class DeployRun
             // isn't on one commit. Its recorded version stays; the next deploy knows these files.
             Partials::remember($run['site'], $run, $context->git());
             Runner::log($run, 'info', 'Partial match (commits ' . implode(', ', array_map('short_sha', $run['partial']['commits'])) . '): the server\'s recorded version stays as it was, so the next deploy brings the rest.');
-            $run['phase'] = !empty($run['commands']) ? 'commands' : 'site_check';
+            $run['phase'] = !empty($run['commands']) ? 'commands' : self::afterCommands($run);
             return;
         }
         $note = $run['type'] === 'sync' ? 'Matched to this commit after a compare' : '';
         $run['new_state_raw'] = ServerState::write($context->transport(), $run['to'], $run['id'], $note);
         Partials::clear($run['site']); // the site is on one commit again
         Runner::log($run, 'info', 'Recorded commit ' . short_sha($run['to']) . ' on the server.');
-        $run['phase'] = !empty($run['commands']) ? 'commands' : 'site_check';
+        $run['phase'] = !empty($run['commands']) ? 'commands' : self::afterCommands($run);
     }
 
     private static function siteCheck(array &$run, RunContext $context): void
     {
         $run['site_check'] = SiteCheck::run($context->site, $run['site_check_before'] ?? []);
         Runner::log($run, $run['site_check']['ok'] ? 'info' : 'error', 'Site check: ' . $run['site_check']['message']);
+        if (!empty($run['sql']['before']) || !empty($run['sql']['after'])) {
+            // The run brought its own SQL, so there is no SQL step to wait at.
+            $run['status'] = 'done';
+            $run['phase'] = 'done';
+            $run['finished_at'] = time();
+            Runner::log($run, 'info', 'Deploy finished.');
+            return;
+        }
         $run['status'] = 'sql';
         $run['phase'] = 'sql';
     }

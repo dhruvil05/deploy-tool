@@ -32,6 +32,7 @@ final class Controller
             'site-save' => $this->siteSave(),
             'site-delete' => $this->siteDelete(),
             'site-status' => $this->siteStatus(),
+            'db-test' => $this->dbTest(),
             'site-source' => $this->siteSource(),
             'site-hide' => $this->siteHide(),
             'source-edit' => $this->sourceEdit(),
@@ -415,6 +416,25 @@ final class Controller
             'commit' => $status['state']['commit'] ?? null,
             'html' => View::partial('site_status', ['site' => $site, 'status' => $status]),
         ]);
+    }
+
+    /** Speed-up "Run SQL with a deploy": the site page's "Test database" button (JSON). Read-only. */
+    private function dbTest(): void
+    {
+        Http::requirePost();
+        session_write_close();
+        $site = Sites::get((string) ($_POST['site'] ?? ''));
+        if ($site === null || !Settings::on('feature_run_sql')) {
+            Http::json(['ok' => false, 'message' => 'Unknown site.'], 404);
+        }
+        if (trim((string) $site['db_name']) === '' || !Database::reachable($site)) {
+            Http::json(['ok' => false, 'message' => 'Save a database name with "Direct connection" or "Helper file" first.']);
+        }
+        try {
+            Http::json(['ok' => true, 'message' => Database::test($site)]);
+        } catch (\RuntimeException $e) {
+            Http::json(['ok' => false, 'message' => $e->getMessage()]);
+        }
     }
 
     private function sourceEdit(): void
